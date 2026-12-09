@@ -1,0 +1,78 @@
+"""Read-only decision-time hashes for every physical member of a photo family."""
+from __future__ import annotations
+
+from hashlib import sha256
+import os
+from pathlib import Path
+import stat
+from typing import Callable, Iterable
+
+
+class FingerprintCancelled(Exception):
+    """The caller cancelled between read-only hash blocks."""
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _safe_stat(path: Path):
+    for part in (path, *path.parents):
+        info = part.lstat()
+        if stat.S_ISLNK(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & 0x400
+        ):
+            raise OSError("SOURCE_REPARSE_POINT")
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("SOURCE_NOT_REGULAR_FILE")
+    return info
+
+
+def capture_source_fingerprints(
+    paths: Iterable[Path], should_cancel: Callable[[], bool] | None = None
+) -> dict[str, dict]:
+    result = {}
+    for path in dict.fromkeys(Path(member) for member in paths):
+        before = _safe_stat(path)
+        digest = sha256()
+        with path.open("rb") as source:
+            if _identity(os.fstat(source.fileno())) != _identity(before):
+                raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+            while True:
+                if should_cancel is not None and should_cancel():
+                    raise FingerprintCancelled()
+                block = source.read(1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+            after = os.fstat(source.fileno())
+        if _identity(before) != _identity(after) or (
+            _identity(after) != _identity(_safe_stat(path))
+        ):
+            raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+        result[str(path)] = {
+            "size_bytes": before.st_size,
+            "mtime_ns": before.st_mtime_ns,
+            "sha256": digest.hexdigest(),
+        }
+    return result
+
+
+def preview_metadata_matches(paths: Iterable[Path], saved: dict[str, dict]) -> bool:
+    """Cheap rejection before hashing; metadata alone never verifies content."""
+    paths = {str(path): Path(path) for path in paths}
+    if not saved or paths.keys() != saved.keys():
+        return False
+    for name, path in paths.items():
+        fingerprint = saved[name]
+        if not isinstance(fingerprint, dict) or not isinstance(fingerprint.get("sha256"), str):
+            return False
+        try:
+            info = _safe_stat(path)
+        except OSError:
+            return False
+        if (info.st_size != fingerprint.get("size_bytes")
+                or info.st_mtime_ns != fingerprint.get("mtime_ns")):
+            return False
+    return True

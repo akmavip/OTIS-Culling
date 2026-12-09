@@ -1,0 +1,6 @@
+{
+  "model_id": "opencv-zoo-sface-2021dec",
+  "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+  "license": "Apache-2.0",
+  "preprocess_version": "sface-yunet-5point-bgr112-v1"
+}

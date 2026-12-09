@@ -1,0 +1,382 @@
+"""Single-pass discovery and scoring with a canonical final family manifest."""
+from __future__ import annotations
+
+from collections import defaultdict, deque
+from contextlib import nullcontext
+from copy import deepcopy
+from hashlib import sha1
+from pathlib import Path
+from queue import Empty, Full, Queue
+from threading import Event, Thread
+
+from ..domain.contracts import SourceMode, SourceRoot, SourceRoots
+from ..engine import analyze_asset, apply_duplicate_groups, finalize_groups
+from ..sources.compat import to_legacy_assets
+from ..sources.fingerprints import FingerprintCancelled
+from ..sources.scanner import ScanOptions, SourceScanner, pair_physical
+from .events import RunPhase
+
+
+# v11.10 PD-09: False restores the pre-v11.10 ordinary path (serial/prefetch/cache).
+ORDINARY_POOL_ENABLED = True
+
+
+def pool_mode(cold_prep, force_cold, resume_cached, parallel, selector, analyzer_ok):
+    """v11.10 PD-01: FRESH keeps the pre-v11.10 gate; ORDINARY is the plain Analyze button."""
+    if not (cold_prep and parallel and selector == 4 and analyzer_ok):
+        return None
+    if force_cold:
+        return "FRESH"
+    if not resume_cached and ORDINARY_POOL_ENABLED:
+        return "ORDINARY"
+    return None
+
+
+def _to_pool(asset, records, misses):
+    return (asset.asset_id not in records and not asset.pair_conflict
+            and (misses is None or asset.asset_id in misses))
+
+
+def pool_candidates(items, records, misses):
+    """v11.10 PD-02: assets the lanes score; cache hits (absent from misses) stay serial."""
+    return [asset for asset in items if _to_pool(asset, records, misses)]
+
+
+def route_scored(items, records, misses, scored_iter):
+    """Pair each asset with its lane result (None: score serially), strictly in order."""
+    for asset in items:
+        scored = None
+        if _to_pool(asset, records, misses):
+            current, scored = next(scored_iter)
+            if current is not asset:
+                raise RuntimeError("ANALYSIS_ORDER_MISMATCH")
+        yield asset, scored
+
+
+def source_roots(jpg_folder, raw_folder, mode):
+    def root(folder, kind):
+        if folder is None:
+            return None
+        path = Path(folder)
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            raise ValueError("UNSAFE_ROOT_REPARSE_POINT")
+        path = path.resolve(strict=True)
+        key = sha1((kind + "|" + str(path).casefold()).encode("utf-8")).hexdigest()[:20]
+        return SourceRoot(key, path, kind)
+
+    return SourceRoots(root(jpg_folder, "JPG"), root(raw_folder, "RAW"), SourceMode(mode))
+
+
+def scan_events(scanner, roots, options, should_cancel, progress_clock=None, *, on_discovery_complete=None):
+    """Scan once and deliver batches in order. Closing the consumer joins it."""
+    # The scanner already retains the metadata for its final manifest. With live
+    # progress, queue those same references so inference cannot stall discovery.
+    queue = Queue(maxsize=0 if on_discovery_complete is not None else 2)
+    stop = Event()
+
+    class Token:
+        def is_cancelled(self):
+            return stop.is_set() or should_cancel()
+
+    token = Token()
+
+    def put(kind, value):
+        while not token.is_cancelled():
+            try:
+                queue.put((kind, value), timeout=.05)
+                return
+            except Full:
+                continue
+        raise FingerprintCancelled()
+
+    def produce():
+        with progress_clock.participant() if progress_clock is not None else nullcontext():
+            try:
+                report = scanner.scan(roots, options, token, on_batch=lambda batch: put("batch", batch))
+                if on_discovery_complete is not None and not token.is_cancelled():
+                    on_discovery_complete(tuple(asset.asset_id for asset in report.assets))
+                put("complete", report)
+            except Exception as exc:
+                if not token.is_cancelled():
+                    put("error", exc)
+
+    worker = Thread(target=produce, name="OTIS source enumeration")
+    worker.start()
+    try:
+        while not token.is_cancelled():
+            try:
+                kind, value = queue.get(timeout=.05)
+            except Empty:
+                continue
+            if kind == "error":
+                raise value
+            yield kind, value
+            if kind == "complete":
+                return
+        raise FingerprintCancelled()
+    finally:
+        stop.set()
+        worker.join()
+
+
+def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None,
+                   resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
+                   on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
+                   scanner=None, on_group_progress=None, on_sample=None, on_phase=None,
+                   progress_clock=None, on_discovery_complete=None, strategy=None):
+    """Score known primaries as entries arrive and verify the final exact member set."""
+    options = ScanOptions(recursive=settings.recursive_scan, exact_case_ids=True)
+    if checkpoint_store is not None and (force_cold or not resume_cached):
+        checkpoint_store.clear()
+    # A deliberate warm pass needs complete families before measuring a cache
+    # miss. Discovery/progress still stream on the ordinary fresh-scan path.
+    warm_manifest = (resume_cached and not force_cold
+                     and getattr(checkpoint_store, "raw_observations_configured", False))
+    by_stem = defaultdict(list)
+    records = {}
+    recent = deque(maxlen=128)
+    published = set()
+    raw_reused = set()
+    samples = {}
+    family_counts = {}
+    found = 0
+
+    from ..otis_profiles import delivery_selector_version
+    from .adaptive_prefetch import ordered_prepared
+    cold_prep=(strategy is not None and strategy.auto and not resume_cached and not warm_manifest
+               and (delivery_selector_version(settings.decision_policy)==4 or force_cold or checkpoint_store is None
+                    or not getattr(checkpoint_store,"raw_observations_configured",False))
+               and delivery_selector_version(settings.decision_policy) in (3,4))
+
+    pool=None
+    probe=None
+    selector=delivery_selector_version(settings.decision_policy)
+    parallel=bool(cold_prep and strategy.parallel_analysis)
+    analyzer_ok=False
+    if parallel and selector==4:
+        from ..models.isolated_face import IsolatedFaceAnalyzer
+        analyzer_ok=type(face_analyzer) is IsolatedFaceAnalyzer and face_analyzer.available
+    mode=pool_mode(cold_prep,force_cold,resume_cached,parallel,selector,analyzer_ok)
+    if mode is not None:
+        from ..performance.analysis_pool import OrderedAnalysisPool
+        store_path=getattr(checkpoint_store,"path",None)
+        pool=OrderedAnalysisPool(face_analyzer,settings,strategy,should_cancel,
+                                 profile_path=(store_path.parent/"lane-profile.json") if store_path else None)
+        # v11.10 PD-02/PD-03: ordinary runs keep cache hits on the serial reuse path.
+        if mode=="ORDINARY" and getattr(checkpoint_store,"raw_observations_configured",False):
+            from ..performance.cache_probe import CacheProbe
+            probe=CacheProbe(checkpoint_store,settings,should_cancel)
+    from ..diagnostics import timing as _timing
+    _timing.mark("V11_ANALYSIS_MODE",mode=f"{mode}_POOL" if mode else "SERIAL",cold_prep=bool(cold_prep),
+                 force_cold=bool(force_cold),resume_cached=bool(resume_cached),parallel=parallel,
+                 selector=selector,analyzer_ok=bool(analyzer_ok),cache_probe=probe is not None)
+
+    # v11.7 PD-05: stream scene finalization while lanes are scoring. Only
+    # in the pool path; the serial path is untouched.
+    scene_stream=None
+    if pool is not None:
+        from ..culling.groups import DuplicateService
+        from ..models.embeddings import CandidateVerifier
+        verifier=(CandidateVerifier.configured(store=checkpoint_store,should_cancel=should_cancel,
+                                               read_vectors=not force_cold)
+                  if settings.duplicate_sensitivity>0 else None)
+        scene_service=DuplicateService(verifier,should_cancel=should_cancel,on_progress=None)
+        from ..culling.scenes import SceneStream
+        scene_stream=SceneStream(settings,scene_service)
+
+    def score(asset, *, final=False, publish=True, prepared=None, scored=None):
+        prior = records.get(asset.asset_id)
+        if (not final and prior is not None and prior.asset.companions == asset.companions
+                and prior.asset.pair_conflict == asset.pair_conflict):
+            return
+        # The final pass verifies every physical member by hash. A changed primary
+        # invalidates visual evidence, whereas a new RAW/XMP only updates its family.
+        captured = []
+        from ..diagnostics import timing
+        fields={"asset_id":asset.asset_id} if timing.current_shoot_trace() is not None else {}
+        with timing.scoped_fields(**fields):
+            if scored is not None and prior is None and not final:
+                row=scored.row
+                for event,values in scored.events:
+                    timing.mark(event,**values,worker_pid=scored.worker_pid)
+                timing.mark("V11_WORKER_RESULT",worker_pid=scored.worker_pid,elapsed_ms=scored.elapsed*1000)
+                if on_sample is not None:
+                    from .events import progress_outcome
+                    from time import monotonic
+                    ended=progress_clock.now() if progress_clock is not None else monotonic()
+                    captured.append((asset.asset_id,max(0,ended-scored.elapsed),ended,
+                                     progress_outcome(row),"INFERENCE"))
+            else:
+                row = analyze_asset(asset, settings, prior=prior, face_analyzer=face_analyzer,
+                                    should_cancel=should_cancel, checkpoint_store=checkpoint_store,
+                                    resume_cached=resume_cached, force_cold=force_cold,
+                                    raw_reused=raw_reused, publish_raw=final,
+                                    on_sample=captured.append if on_sample is not None else None,
+                                    active_time=progress_clock.now if progress_clock is not None else None,
+                                    **({"prepared":prepared,"strategy":strategy} if cold_prep and not final else {}))
+            if should_cancel():
+                raise FingerprintCancelled()
+            # The worker already durably wrote the prior row. Compare the complete
+            # verified result so metadata, evidence and error changes still persist.
+            # v11.7 PD-09: coordinator cost per asset (checkpoint put + publish).
+            coord_start=None
+            if pool is not None:
+                from time import perf_counter
+                coord_start=perf_counter()
+            if checkpoint_store is not None and row != prior:
+                if fields:
+                    timing.measure_call("ASSET_CHECKPOINT_PUT",checkpoint_store.put,row)
+                else:
+                    checkpoint_store.put(row)
+        records[asset.asset_id] = row
+        sample_changed = False
+        if captured:
+            sample = captured[0]
+            previous = samples.get(asset.asset_id)
+            sample_changed = previous is None or sample[3] != previous[3]
+            if sample_changed:
+                samples[asset.asset_id] = sample
+        if not publish:
+            if coord_start is not None:
+                timing.mark("V11_COORDINATOR_ASSET", asset_id=asset.asset_id,
+                            elapsed_ms=round((perf_counter() - coord_start) * 1000, 3))
+            return
+        first = asset.asset_id not in published
+        published.add(asset.asset_id)
+        # A RAW primary can be scored before its canonical membership is known.
+        # Publish its original sample only if the final manifest keeps that ID.
+        if on_sample is not None and (first or sample_changed):
+            on_sample(samples[asset.asset_id])
+        changed = first or (row.source_fingerprints, row.status, row.asset) != (
+            prior.source_fingerprints, prior.status, prior.asset)
+        if changed and on_photo:
+            on_photo(deepcopy(row), len(published), 0)
+        if coord_start is not None:
+            timing.mark("V11_COORDINATOR_ASSET", asset_id=asset.asset_id,
+                        elapsed_ms=round((perf_counter() - coord_start) * 1000, 3))
+        if first:
+            recent.append(asset.asset_id)
+            n = len(published)
+            if on_live_groups and n >= 2 and (n <= 16 or n % 16 == 0):
+                snapshots = deepcopy([records[key] for key in recent])
+                apply_duplicate_groups(snapshots, settings, provisional=True)
+                on_live_groups(snapshots)
+
+    events = scan_events(scanner or SourceScanner(), roots, options, should_cancel, progress_clock,
+                         on_discovery_complete=on_discovery_complete)
+    try:
+        for kind, value in events:
+            if kind == "batch":
+                touched = set()
+                for member in value:
+                    rel = Path(member.relative_path)
+                    key = rel.parent.as_posix().casefold(), rel.stem.casefold()
+                    touched.add(key)
+                    by_stem[key].append(member)
+                paired = [(key, pair_physical(by_stem[key], roots.mode)) for key in sorted(touched)]
+                for key, report in paired:
+                    count = len(report.assets)
+                    found += count - family_counts.get(key, 0)
+                    family_counts[key] = count
+                if on_found:
+                    on_found(found)
+                if warm_manifest:
+                    continue
+                if pool is not None and not pool.disabled:
+                    batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
+                    batch_items=[a for _,_,items in batch_assets for a in items]
+                    misses=(probe.misses(pool_candidates(batch_items,records,None))
+                            if probe is not None else None)
+                    flat=pool_candidates(batch_items,records,misses)
+                    scored_iter=pool.score_batch(flat)
+                    try:
+                        for key,report,items in batch_assets:
+                            for asset,scored in route_scored(items,records,misses,scored_iter):
+                                stable=asset.media_type!="RAW" or roots.mode==SourceMode.RAW_ONLY
+                                score(asset,publish=stable,scored=scored)
+                            primary_ids={a.asset_id for a in report.assets}
+                            for member in by_stem[key]:
+                                if member.media_type=="RAW" and member.asset_id not in primary_ids:
+                                    records.pop(member.asset_id,None)
+                                    samples.pop(member.asset_id,None)
+                                    if scene_stream is not None:
+                                        scene_stream.discard(member.asset_id)
+                            if scene_stream is not None:
+                                for asset in report.assets:
+                                    if asset.asset_id in records:
+                                        scene_stream.add(records[asset.asset_id])
+                        if scene_stream is not None:
+                            scene_stream.finalize_ready(records)
+                    finally:scored_iter.close()
+                elif cold_prep:
+                    batch_assets=[(key,report,list(to_legacy_assets(report,roots))) for key,report in paired]
+                    flat=[asset for _,_,items in batch_assets for asset in items]
+                    prepared_iter=ordered_prepared(flat,lambda a:a.asset_id not in records
+                                                   and not a.pair_conflict,should_cancel,strategy=strategy)
+                    try:
+                        for key, report, items in batch_assets:
+                            for asset in items:
+                                current, prepared=next(prepared_iter)
+                                if current is not asset:
+                                    raise RuntimeError("PREFETCH_ORDER_MISMATCH")
+                                # Keep RAW-first candidates until canonical family is known.
+                                stable = asset.media_type != "RAW" or roots.mode == SourceMode.RAW_ONLY
+                                score(asset, publish=stable, prepared=prepared)
+                                prepared=None
+                            primary_ids = {a.asset_id for a in report.assets}
+                            for member in by_stem[key]:
+                                if member.media_type == "RAW" and member.asset_id not in primary_ids:
+                                    records.pop(member.asset_id, None)
+                                    samples.pop(member.asset_id, None)
+                    finally:
+                        prepared_iter.close()
+                else:
+                    for key, report in paired:
+                        for asset in to_legacy_assets(report, roots):
+                            # In JPG+RAW a RAW discovered first may belong to a JPG
+                            # yet to arrive. Keep the physical candidate until the
+                            # canonical manifest establishes its review identity.
+                            stable = asset.media_type != "RAW" or roots.mode == SourceMode.RAW_ONLY
+                            score(asset, publish=stable)
+                        # Once the preferred JPG exists the unpaired RAW evidence can be
+                        # released. The original file remains a fingerprinted companion.
+                        primary_ids = {a.asset_id for a in report.assets}
+                        for member in by_stem[key]:
+                            if member.media_type == "RAW" and member.asset_id not in primary_ids:
+                                records.pop(member.asset_id, None)
+                                samples.pop(member.asset_id, None)
+            else:
+                if pool is not None:
+                    pool.close()
+                by_stem.clear()
+                manifest = to_legacy_assets(value, roots)
+                diagnostics = (*value.diagnostics, *value.pairing.conflicts)
+                if on_manifest:
+                    on_manifest(manifest, diagnostics)
+                for i, asset in enumerate(manifest, 1):
+                    score(asset, final=True)
+                    if on_progress:
+                        on_progress(i, len(manifest))
+                ordered = [records[a.asset_id] for a in manifest]
+                from ..diagnostics import timing
+                timing.mark("FINALIZE_START", photos=len(ordered))
+                if on_phase is not None:
+                    on_phase(RunPhase.GROUPING)
+                finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
+                                force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}),
+                                streamed_scenes=(scene_stream.closed_snapshot() if scene_stream is not None else None))
+                timing.mark("FINALIZE_END")
+                return ordered
+    except FingerprintCancelled:
+        return []
+    finally:
+        if pool is not None:
+            # v11.18 PD-11: stop latency witness (lane count and close time only).
+            from time import perf_counter
+            from ..diagnostics import timing
+            lanes, started = len(getattr(pool, "lanes", ()) or ()), perf_counter()
+            pool.close()
+            timing.mark("ANALYSIS_POOL_CLOSE", lanes=lanes, cancelled=bool(should_cancel()),
+                        elapsed_ms=round((perf_counter() - started) * 1000, 1))
+        events.close()
+    return []

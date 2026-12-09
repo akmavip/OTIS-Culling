@@ -1,0 +1,6 @@
+{
+  "model_id": "mediapipe-face-landmarker-float16-v1",
+  "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+  "license": "Apache-2.0",
+  "preprocess_version": "mediapipe-rgb-upright-v1"
+}

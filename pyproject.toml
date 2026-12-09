@@ -1,0 +1,23 @@
+[project]
+name = "otis-culling"
+version = "1.0.0"
+description = "OTIS_CULLING - Windows photo culling app"
+requires-python = ">=3.12"
+dependencies = [
+  "PySide6>=6.8,<6.10",
+  "opencv-contrib-python>=4.10,<5.2",
+  "numpy>=2.0,<2.4",
+  "Pillow>=11,<13",
+]
+
+[project.scripts]
+otis-culling = "otis_culling.app:main"
+
+[project.optional-dependencies]
+vision = ["mediapipe>=0.10,<0.11", "onnxruntime>=1.20,<1.25"]
+raw = ["rawpy>=0.28,<0.29"]
+dev = ["pytest>=8", "pytest-qt>=4.5", "pyinstaller>=6.14", "psutil>=6,<8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

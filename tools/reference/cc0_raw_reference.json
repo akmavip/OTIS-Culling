@@ -1,0 +1,106 @@
+{
+  "captured_at_utc": "2026-11-21T18:12:31.424281+00:00",
+  "source": "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1",
+  "license": "CC0 claimed by sample curator; verify before redistribution",
+  "checksums": "SHA256SUMS.txt from the original release",
+  "decoder": "rawpy",
+  "rawpy_version": "0.28.0",
+  "libraw_version": "(0, 22, 2)",
+  "synthetic_raw_rejection_test": "PASS in tests/integration/test_raw_family_camera_matrix.py",
+  "physical_camera_formats_tested": 6,
+  "remaining_formats_not_tested": [],
+  "camera_model_coverage_scope": "One sample per selected format; not every body/compression mode",
+  "source_files_in_git": false,
+  "records": [
+    {
+      "camera_file": "Canon-EOS-R.CR3",
+      "format": ".cr3",
+      "source_sha256": "cfd118af4477ef37538eb953421572a7a5c80694e59764049223107cc0c9ae83",
+      "source_size_bytes": 29045112,
+      "preview_width": 512,
+      "preview_height": 341,
+      "analysis_rgb_shape": [
+        341,
+        512,
+        3
+      ],
+      "source_hash_unchanged": true,
+      "decoder_status": "OK"
+    },
+    {
+      "camera_file": "Canon-5D-Mark-IV.CR2",
+      "format": ".cr2",
+      "source_sha256": "02b23f9cc6dc4c99fb39aa4d1f65ac227804d06461ac1bd0f842aa2f3beb8fe4",
+      "source_size_bytes": 33900585,
+      "preview_width": 512,
+      "preview_height": 341,
+      "analysis_rgb_shape": [
+        341,
+        512,
+        3
+      ],
+      "source_hash_unchanged": true,
+      "decoder_status": "OK"
+    },
+    {
+      "camera_file": "Ricoh-GR-III.DNG",
+      "format": ".dng",
+      "source_sha256": "05513ee72f7cac4165534c9f64995412084f414a033c80c473c79fd94154292e",
+      "source_size_bytes": 33374940,
+      "preview_width": 512,
+      "preview_height": 341,
+      "analysis_rgb_shape": [
+        341,
+        512,
+        3
+      ],
+      "source_hash_unchanged": true,
+      "decoder_status": "OK"
+    },
+    {
+      "camera_file": "Nikon-Z6.NEF",
+      "format": ".nef",
+      "source_sha256": "8ca94584578b35a422744c1a610174ce37df0691588edfdecaec3111b3fbbb02",
+      "source_size_bytes": 25994889,
+      "preview_width": 512,
+      "preview_height": 341,
+      "analysis_rgb_shape": [
+        341,
+        512,
+        3
+      ],
+      "source_hash_unchanged": true,
+      "decoder_status": "OK"
+    },
+    {
+      "camera_file": "Sony-a7III.ARW",
+      "format": ".arw",
+      "source_sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f",
+      "source_size_bytes": 25639680,
+      "preview_width": 512,
+      "preview_height": 342,
+      "analysis_rgb_shape": [
+        342,
+        512,
+        3
+      ],
+      "source_hash_unchanged": true,
+      "decoder_status": "OK"
+    },
+    {
+      "camera_file": "Fujifilm-X-T4.RAF",
+      "format": ".raf",
+      "source_sha256": "871836938ffa695f4c41765ddb107c2703ce755f7f3ced7e10f9e04746f1734e",
+      "source_size_bytes": 26971008,
+      "preview_width": 512,
+      "preview_height": 341,
+      "analysis_rgb_shape": [
+        341,
+        512,
+        3
+      ],
+      "source_hash_unchanged": true,
+      "decoder_status": "OK"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+This distribution includes the Google MediaPipe Face Landmarker task bundle.
+The model is provided under the Apache License, Version 2.0.
+The bundle and algorithms are used for local review assistance.
+Model rights do not establish classification accuracy.
+Upstream URLs and the exact model SHA-256 are in PROVENANCE.json.

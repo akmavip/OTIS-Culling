@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+build/
+dist/
+*.db
+*.log
+/models/*
+!/models/README.md
+!/models/*.txt
+!/models/*.json

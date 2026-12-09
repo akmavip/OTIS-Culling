@@ -1,0 +1,86 @@
+{
+  "created_utc": "2026-11-25T17:30:11.630274+00:00",
+  "kind": "synthetic source-native UI illustrations",
+  "app_version": "1.0.0",
+  "workflow_version": 3,
+  "qt_platform": "offscreen",
+  "qt_style": "fusion",
+  "source_files_modified": false,
+  "real_user_albums_used": false,
+  "inference_executed": false,
+  "fixture_decisions": "Assigned explicitly; not predictions or measured real-photograph evidence.",
+  "fixture_sidebar": "Root index scoped to synthetic folder for clean references; actual application default tree is user home.",
+  "storage": "TemporaryDirectory isolated state/catalog/preferences, LOCALAPPDATA thumbnail cache, and synthetic JPEGs, removed after capture.",
+  "limitations": "Screenshots demonstrate these source widgets and fixture states only; no inference accuracy, live-worker analysis, transfer, or all-DPI validation.",
+  "screenshots": [
+    {
+      "file": "ui-fixture-grid.png",
+      "purpose": "Native workflow3 grid; six kept synthetic records.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "801e4cfb1c10f650d315243a4befb13e903a4d2fba81cec904ad7c307afa259d",
+      "active_filter": "KEEP",
+      "issue_labels": {
+        "ANY": "Mọi ảnh 6",
+        "BLUR": "Mờ / rung 0",
+        "EYES_CLOSED": "Mắt 1",
+        "DUPLICATE": "Trùng 1",
+        "SAME_MOMENT": "Cùng khoảnh khắc 0"
+      },
+      "gallery_mode": "GRID"
+    },
+    {
+      "file": "ui-fixture-list.png",
+      "purpose": "Native list; three rejected synthetic records.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "fca21d25bf63a26a4cfd5e63443bb2bbc9a665f4198fd5c25467f866542a35e1",
+      "active_filter": "REJECT",
+      "issue_labels": {
+        "ANY": "Mọi ảnh 3",
+        "BLUR": "Mờ / rung 1",
+        "EYES_CLOSED": "Mắt 1",
+        "DUPLICATE": "Trùng 1",
+        "SAME_MOMENT": "Cùng khoảnh khắc 0"
+      },
+      "gallery_mode": "LIST"
+    },
+    {
+      "file": "ui-fixture-large.png",
+      "purpose": "Native inline large review; fit image and details.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "0904c9da725b67e308230cbbc5c162240cddf069703a4b7735309ab57c064244",
+      "active_filter": "KEEP",
+      "issue_labels": {
+        "ANY": "Mọi ảnh 6",
+        "BLUR": "Mờ / rung 0",
+        "EYES_CLOSED": "Mắt 1",
+        "DUPLICATE": "Trùng 1",
+        "SAME_MOMENT": "Cùng khoảnh khắc 0"
+      },
+      "gallery_mode": "LARGE"
+    },
+    {
+      "file": "ui-fixture-detail.png",
+      "purpose": "Native detail overlay; left spare, right named representative; synthetic source fingerprint verified, evidence expanded.",
+      "width": 1440,
+      "height": 900,
+      "sha256": "f53f8f5e5ec988b422d22152cd371424e70e3bd957b8dde09139124649251a50"
+    },
+    {
+      "file": "ui-fixture-profile.png",
+      "purpose": "Native profile editor, default synthetic session; no profile edits applied.",
+      "width": 900,
+      "height": 690,
+      "sha256": "ac11b027e2cd80f511a796a13d4b3b00610996083d294c974b6ba85246b14082"
+    },
+    {
+      "file": "ui-fixture-general.png",
+      "purpose": "Native general settings, appearance tab; temporary isolated INI settings.",
+      "width": 1150,
+      "height": 780,
+      "sha256": "549eb88d059b71671d97e15b5eb3d924b71ef2398f16efb76b69f72fa13c9590"
+    }
+  ]
+}
