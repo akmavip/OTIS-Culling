@@ -4,9 +4,11 @@
 
 ## Dùng ngay
 
-1. Vào **Releases**, tải `OTIS_CULLING_v1.0.0_Windows.zip`.
-2. Giải nén ra một thư mục bất kỳ (đường dẫn không cần tiếng Anh).
-3. Chạy `OTIS_CULLING.exe`. Giữ thư mục `models` nằm cạnh file exe.
+1. Vào **Releases**, tải `OTIS_CULLING_Setup_v1.0.0.exe`.
+2. Chạy file đó, bấm Tiếp → Cài đặt. Không cần quyền Admin.
+3. Mở OTIS CULLING từ Start menu hoặc Desktop.
+
+Không muốn cài: tải `OTIS_CULLING_v1.0.0_Windows.zip`, giải nén, chạy `OTIS_CULLING.exe` (giữ thư mục `models` cạnh exe).
 
 Windows 10/11 64-bit. Không cần cài Python. Nếu SmartScreen cảnh báo: **More info → Run anyway**.
 
@@ -17,3 +19,5 @@ Windows 10/11 64-bit. Không cần cài Python. Nếu SmartScreen cảnh báo: *
 3. Chạy `build.cmd`. EXE nằm trong `dist/`.
 
 Chạy trực tiếp từ mã nguồn: `run_source.cmd`.
+
+Tạo file cài đặt (Inno Setup 6): `ISCC.exe /DSourceDir=<thư mục có OTIS_CULLING.exe và models> installer\OTIS_CULLING.iss`.
