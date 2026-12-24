@@ -148,7 +148,10 @@ def _decode_raw_preview(path: Path) -> Image.Image:
             if thumb is not None:
                 if thumb.format == rawpy.ThumbFormat.JPEG:
                     with Image.open(BytesIO(thumb.data)) as embedded:
-                        return ImageOps.exif_transpose(embedded).convert("RGB").copy()
+                        # exif_transpose already returns a detached image;
+                        # convert/copy only when the mode actually changes.
+                        image = ImageOps.exif_transpose(embedded)
+                        return image if image.mode == "RGB" else image.convert("RGB")
                 if thumb.format == rawpy.ThumbFormat.BITMAP:
                     return Image.fromarray(thumb.data).convert("RGB")
             return Image.fromarray(

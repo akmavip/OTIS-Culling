@@ -47,7 +47,9 @@ def _make_thumbnail(rgb: np.ndarray, max_side: int = 450) -> bytes:
     if max(image.size) > max_side:
         image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     stream = BytesIO()
-    image.save(stream, format="PNG", optimize=True)
+    # Fast compression: decoded pixels are identical to optimize=True;
+    # only the byte stream grows (~14% on real thumbnails).
+    image.save(stream, format="PNG", compress_level=1)
     return stream.getvalue()
 
 
@@ -197,8 +199,16 @@ def apply_duplicate_groups(analyses: list[PhotoAnalysis], settings: CullingSetti
 
 def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkpoint_store=None,
                   resume_cached=False, prior=None, force_cold=False, raw_reused=None, publish_raw=True,
-                  on_sample=None, active_time=None, prepared=None, strategy=None):
-    """Score one logical asset. Late sidecars only require new member fingerprints."""
+                  on_sample=None, active_time=None, prepared=None, strategy=None,
+                  verified_fingerprints=None):
+    """Score one logical asset. Late sidecars only require new member fingerprints.
+
+    ``verified_fingerprints`` is a run-local token: full SHA-256 family
+    fingerprints captured by the coordinator at final-manifest closure
+    moments earlier in this same run. It is honoured only when its keys
+    are exactly this asset's family; anything else falls back to a fresh
+    capture. It never replaces post/final verification of other reads.
+    """
     from .storage.analysis_checkpoints import retryable_analysis
     from time import perf_counter
     stage_start = perf_counter()
@@ -233,7 +243,11 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             pass
 
     try:
-        record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel,purpose="pre")
+        if (verified_fingerprints is not None
+                and set(verified_fingerprints) == {str(member) for member in family}):
+            record.source_fingerprints = verified_fingerprints
+        else:
+            record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel,purpose="pre")
         fingerprints = record.source_fingerprints
         primary = fingerprints[str(asset.path)]
         from_raw = raw_reused is not None and asset.asset_id in raw_reused

@@ -23,6 +23,38 @@ ORDINARY_POOL_ENABLED = True
 CONTINUOUS_POOL_ENABLED = True
 
 
+
+def _parallel_final_fingerprints(manifest, *, workers, should_cancel):
+    """Hash every final family concurrently; decisions stay sequential.
+
+    Returns {asset_id: fingerprints | None}. None means capture failed
+    and the sequential score must reproduce the baseline error row.
+    This is the same full SHA-256 final verification as before, only
+    overlapped across families at manifest closure.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ..sources.fingerprints import capture_source_fingerprints
+
+    def capture(asset):
+        try:
+            return asset.asset_id, capture_source_fingerprints(
+                (asset.path, *asset.companions), should_cancel, purpose="final")
+        except FingerprintCancelled:
+            raise
+        except Exception:
+            return asset.asset_id, None
+
+    if workers <= 1 or len(manifest) <= 1:
+        return dict(capture(asset) for asset in manifest)
+    from contextvars import copy_context
+    with ThreadPoolExecutor(max_workers=workers,
+                            thread_name_prefix="otis-final-hash") as executor:
+        # Per-task context copy so perf counters land in the run counters.
+        futures = [executor.submit(copy_context().run, capture, asset)
+                   for asset in manifest]
+        return dict(future.result() for future in futures)
+
 def pool_mode(cold_prep, force_cold, resume_cached, parallel, selector, analyzer_ok):
     """v11.10 PD-01: FRESH keeps the pre-v11.10 gate; ORDINARY is the plain Analyze button."""
     if not (cold_prep and parallel and selector == 4 and analyzer_ok):
@@ -190,7 +222,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         from ..culling.scenes import SceneStream
         scene_stream=SceneStream(settings,scene_service)
 
-    def score(asset, *, final=False, publish=True, prepared=None, scored=None):
+    def score(asset, *, final=False, publish=True, prepared=None, scored=None, verified=None):
         prior = records.get(asset.asset_id)
         if (not final and prior is not None and prior.asset.companions == asset.companions
                 and prior.asset.pair_conflict == asset.pair_conflict):
@@ -219,6 +251,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                                     raw_reused=raw_reused, publish_raw=final,
                                     on_sample=captured.append if on_sample is not None else None,
                                     active_time=progress_clock.now if progress_clock is not None else None,
+                                    verified_fingerprints=verified if final else None,
                                     **({"prepared":prepared,"strategy":strategy} if cold_prep and not final else {}))
             if should_cancel():
                 raise FingerprintCancelled()
@@ -294,8 +327,12 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         diagnostics = (*value.diagnostics, *value.pairing.conflicts)
         if on_manifest:
             on_manifest(manifest, diagnostics)
+        from ..performance.perf_planner import io_workers_for
+        workers = getattr(pool, "io_workers", None) or io_workers_for(None)
+        verified = _parallel_final_fingerprints(
+            manifest, workers=workers, should_cancel=should_cancel)
         for i, asset in enumerate(manifest, 1):
-            score(asset, final=True)
+            score(asset, final=True, verified=verified.get(asset.asset_id))
             if on_progress:
                 on_progress(i, len(manifest))
         ordered = [records[a.asset_id] for a in manifest]

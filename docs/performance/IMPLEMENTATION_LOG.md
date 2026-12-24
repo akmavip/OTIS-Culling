@@ -215,3 +215,28 @@ every new run faster than every old run). Decision parity 0 diffs in
 all scenarios. VM limits: 2 lanes (4 vCPU), degraded models (LFS
 absent), probe path not engaged (no measurement signature). Full
 report delivered to owner as OTIS-perf-BENCHMARK.md.
+
+## RAW-only follow-up + corrected benchmark (2026-12-24)
+
+Correction: the first real-photo benchmark ran with dead lanes
+(MediaPipe libGLESv2 missing on the VM), so both versions used serial
+fallback. After supplying the library, the pool runs for real and all
+scenarios were re-measured. RAW-only optimisations added on owner
+request, exact pixels/decisions preserved:
+
+- Thumbnail PNG `compress_level=1` instead of `optimize=True`:
+  decoded pixels identical, bytes +~14%, encode ~350ms -> ~20ms per
+  real thumbnail on the VM.
+- RAW embedded-preview decode drops redundant convert/copy after
+  exif_transpose (exact pixel parity verified on 24 ARW).
+- Final-pass family hash overlapped across families with a bounded
+  executor; coordinator decisions stay sequential, full SHA-256 final
+  verification unchanged, capture failure falls back to sequential
+  score. `analyze_asset(verified_fingerprints=)` honours only an
+  exact-family run-local token.
+
+Re-measured medians (pool live, 3 alternated runs each):
+JPG60 78.9s -> 66.6s (-15.6%), RAW24 RAW_ONLY 46.8s -> 37.9s
+(-19.0%), PAIR24 JPG+RAW 46.1s -> 35.9s (-22.0%). Every new run beat
+every old run in all scenarios; decision parity 0 diffs throughout.
+113 manifest tests passed, 1 Qt selector deselected (no PySide6).
