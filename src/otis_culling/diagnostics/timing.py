@@ -149,7 +149,7 @@ def mark(event, **values):
             # PR-00: perf summary fields join the whitelist; paths and asset
             # IDs still never cross from a lane into the coordinator log.
             allowed={"elapsed_ms","provider","origin","status","analysis_pass","hit","attempted","reuse",
-                     "decoded","bytes","source_dimensions_known","source_width","source_height","frame_width",
+                     "decoded","bytes","live_bytes","source_dimensions_known","source_width","source_height","frame_width",
                      "frame_height","clock_kind","reason","purpose","hash_calls","logical_bytes",
                      "submitted","completed","committed","stale","cancelled","max_inflight",
                      "max_reorder","reserved_bytes_peak","avoided_probe","workers_io","lanes_target",
@@ -183,6 +183,16 @@ def mark(event, **values):
     except (OSError, TypeError, ValueError):
         # Diagnostics must never reverse a successfully committed result.
         pass
+
+
+def ui_checkpoint(worker, event, **values):
+    """Append UI stages to the worker trace even after its context has closed."""
+    started = getattr(worker, "clicked_at", None)
+    if started is not None:
+        values["since_click_ms"] = round((time.monotonic() - started) * 1000, 3)
+    with run_log(getattr(worker, "trace_path", None)):
+        mark(event, trace_id=getattr(worker, "trace_id", None),
+             generation=getattr(worker, "run_generation", None), **values)
 
 
 def build_identity():

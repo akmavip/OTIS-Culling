@@ -471,6 +471,7 @@ class AnalysisWorker(QThread):
                 trace = RunTraceV3(self.trace_id,self.run_generation,log,selector_version=self.settings.decision_policy["delivery_selector_version"])
             with timing.run_log(log), timing.run_shoot_trace(trace), self.progress_clock.participant():
                 timing.mark("ANALYSIS_START", workflow=self.settings.workflow_version,
+                            source_mode=self.settings.source_mode,
                             trace_id=self.trace_id, generation=self.run_generation,
                             selector_version=(self.settings.decision_policy or {}).get("delivery_selector_version", 1),
                             **timing.build_identity(),
@@ -1593,6 +1594,7 @@ class MainWindow(QMainWindow):
         return True
 
     def start_analysis(self, *, resume_cached=False, force_cold=False, cpu_fallback=False, retry_current=False, fresh=False):
+        clicked_at = time.monotonic()
         streaming = self.launch_workflow_version >= 3
         if (streaming and self._analysis_stopping and self._analysis_worker is not None
                 and self._analysis_worker.isRunning()):
@@ -1716,6 +1718,7 @@ class MainWindow(QMainWindow):
         self._analysis_worker.finished.connect(self._analysis_idle)
         self._analysis_worker.completed.connect(self._analysis_done)
         self._analysis_worker.failed.connect(self._worker_error)
+        self._analysis_worker.clicked_at = clicked_at
         self._analysis_worker.start()
         if fresh_token:
             self.status_label.setText("Phân tích mới độc lập · Không dùng cache hoặc lựa chọn cũ.")
@@ -1989,7 +1992,7 @@ class MainWindow(QMainWindow):
         if not self._accept_analysis_event():
             return
         from .diagnostics import timing
-        timing.mark("DONE_START", photos=len(results))
+        timing.ui_checkpoint(self._analysis_worker, "DONE_START", photos=len(results))
         self.pause_button.setEnabled(False)
         self.resume_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
@@ -2055,7 +2058,7 @@ class MainWindow(QMainWindow):
                 kind="analysis", run_id=entry.run_id, generation=self._live_generation,
                 trace_id=getattr(self._analysis_worker, "trace_id", None),
                 records=results, settings=run_settings)
-            timing.mark("DONE_SAVED")
+            timing.ui_checkpoint(self._analysis_worker, "DONE_SAVED")
         except Exception as exc:
             # The visible completion/transfer gate follows durable persistence.
             self.analysis_finished = False
@@ -2099,7 +2102,8 @@ class MainWindow(QMainWindow):
         self.analyze_button.setEnabled(True)
         self._refresh_counters(summary_note="")
         self.grid.viewport().update()
-        timing.mark("DONE_SHOWN")
+        timing.ui_checkpoint(self._analysis_worker, "DONE_SHOWN", photos=len(results),
+                             successful=sum(r.status == "OK" for r in results))
         if self.launch_workflow_version >= 3 and self._active_catalog_run_id:
             self._notify_committed_result("analysis", self._active_catalog_run_id, run_settings, entry=entry,
                                           elapsed_s=self._run_clock_seconds(), folder=self._run_folder_name())

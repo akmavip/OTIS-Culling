@@ -209,12 +209,13 @@ class OrderedAnalysisPool:
         try:
             import psutil
             cores=psutil.cpu_count(logical=False)
+            available=psutil.virtual_memory().available
         except Exception:
             cores=None
+            available=0
         self.io_workers=io_workers_for(cores)
         from ..media.analysis_frame_v3 import FrameBudget
         # Retained RGB is a subset of the planner's RSS envelope.
-        available = psutil.virtual_memory().available if cores else 0
         self._frame_budget = FrameBudget(self.ctx, max(1, available // 10))
         self._full_res_gate=self.ctx.Semaphore(self.SPIKES_CONCURRENT)
         self._io_gate=self.ctx.Semaphore(self.io_workers)
