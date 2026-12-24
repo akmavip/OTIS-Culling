@@ -208,27 +208,34 @@ KEEP_BUDGET_DEFAULTS_V8 = dict(KEEP_BUDGET_DEFAULTS_V7, version=8, fit_mode="con
                                fit_count=300, fit_absolute=False)
 
 
+KEEP_BUDGET_DEFAULTS_V9 = dict(KEEP_BUDGET_DEFAULTS_V8, version=9, fit_mode="range")
+
+
 def validate_keep_budget_options(options: Mapping[str, Any]) -> None:
     if isinstance(options, Mapping) and "version" in options:
         version = options["version"]
         shape = ({4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5, 6: KEEP_BUDGET_DEFAULTS_V6,
-                  7: KEEP_BUDGET_DEFAULTS_V7, 8: KEEP_BUDGET_DEFAULTS_V8}.get(
+                  7: KEEP_BUDGET_DEFAULTS_V7, 8: KEEP_BUDGET_DEFAULTS_V8, 9: KEEP_BUDGET_DEFAULTS_V9}.get(
                      version, KEEP_BUDGET_DEFAULTS_V2) if type(version) is int else KEEP_BUDGET_DEFAULTS_V2)
-        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4, 5, 6, 7, 8)):
+        if (set(options) != set(shape) or type(version) is not int or version not in (2, 3, 4, 5, 6, 7, 8, 9)):
             raise SettingsValidationError("INVALID_SETTING:keep_budget")
         if version == 4:
             _require_integer("keep_budget.session_cap", options["session_cap"], 1, 20)
         if version == 5:
             _require_integer("keep_budget.series_cap", options["series_cap"], 1, 5)
-        if version in (7, 8):
+        if version in (7, 8, 9):
             _require_bool("keep_budget.decor_layout", options["decor_layout"])
-        if version == 8:
-            if type(options["fit_mode"]) is not str or options["fit_mode"] not in FIT_MODES:
+        if version in (8, 9):
+            if type(options["fit_mode"]) is not str or options["fit_mode"] not in (FIT_MODES + ("range",) if version == 9 else FIT_MODES):
                 raise SettingsValidationError("INVALID_SETTING:keep_budget.fit_mode")
+            if options["fit_mode"] == "range" and (
+                    options["fit_absolute"] or options["target_min_percent"] != 25
+                    or options["target_max_percent"] != 30):
+                raise SettingsValidationError("INVALID_SETTING:keep_budget.range")
             _require_integer("keep_budget.fit_percent", options["fit_percent"], 5, 100)
             _require_integer("keep_budget.fit_count", options["fit_count"], 1, 50000)
             _require_bool("keep_budget.fit_absolute", options["fit_absolute"])
-        if version in (6, 7, 8):
+        if version in (6, 7, 8, 9):
             _require_integer("keep_budget.pose_cap", options["pose_cap"], 1, 3)
             _require_bool("keep_budget.keep_orientations", options["keep_orientations"])
             if options["moment_scope"] not in MOMENT_SCOPES or type(options["moment_scope"]) is not str:

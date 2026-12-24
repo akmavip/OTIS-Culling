@@ -21,7 +21,7 @@ from ..otis_profiles import (
 from ..storage.transactions import atomic_write
 from ..domain.settings import (DELIVERY_DEFAULTS, KEEP_BUDGET_DEFAULTS, KEEP_BUDGET_DEFAULTS_V2, KEEP_BUDGET_DEFAULTS_V3,
                                KEEP_BUDGET_DEFAULTS_V4, KEEP_BUDGET_DEFAULTS_V5, KEEP_BUDGET_DEFAULTS_V6,
-                               KEEP_BUDGET_DEFAULTS_V7, KEEP_BUDGET_DEFAULTS_V8,
+                               KEEP_BUDGET_DEFAULTS_V7, KEEP_BUDGET_DEFAULTS_V8, KEEP_BUDGET_DEFAULTS_V9,
                                SHOOT_DEFAULTS,
                                validate_decision_policy)
 
@@ -139,12 +139,12 @@ def keep_budget_lines(options):
     if "decor_layout" in options:
         lines.append(f"{DECOR_LABEL}: " + ("Bật" if options["decor_layout"] else "Tắt"))
     if fit:
-        lines.append(f"{FIT_LABEL}: " + dict((v, k) for k, v in FIT_CHOICES).get(options["fit_mode"], options["fit_mode"]))
+        lines.append(f"{FIT_LABEL}: " + dict({v: k for k, v in FIT_CHOICES}, range="Mục tiêu 25–30% ảnh Đạt").get(options["fit_mode"], options["fit_mode"]))
         if options["fit_mode"] == "percent":
             lines.append(f"{FIT_PERCENT_LABEL}: {options['fit_percent']}%")
         if options["fit_mode"] == "count":
             lines.append(f"{FIT_COUNT_LABEL}: {options['fit_count']} ảnh")
-        if options["fit_mode"] != "content":
+        if options["fit_mode"] in ("percent", "count"):
             lines.append(f"{FIT_ABSOLUTE_LABEL}: " + ("Bật" if options["fit_absolute"] else "Tắt"))
     return lines
 
@@ -550,6 +550,9 @@ class ProfileEditor(QDialog):
         self.decor_layout.setToolTip("Ảnh không có người (decor, chi tiết) trong cùng series được tách theo bố cục "
                                      "toàn khung; mỗi bố cục khác hẳn giữ 1 ảnh. Tắt: chỉ tách theo ngang/dọc.")
         form.addRow(DECOR_LABEL, self.decor_layout)
+        self.soft_range = QCheckBox("Mục tiêu 25–30% ảnh Đạt")
+        self.soft_range.setToolTip("Ưu tiên ảnh tốt và khác nhau. Có thể nằm ngoài khoảng để giữ đủ khoảnh khắc.")
+        form.addRow(self.soft_range)
         self.fit_mode = GuardedComboBox()
         for text, value in FIT_CHOICES:
             self.fit_mode.addItem(text, value)
@@ -618,6 +621,9 @@ class ProfileEditor(QDialog):
         self.delivery_enabled.toggled.connect(self.update_diff)
         for spin in (*self.delivery_inputs.values(),*self.shoot_inputs.values(),*self.keep_budget_inputs.values()):
             spin.valueChanged.connect(self.update_diff)
+        self.soft_range.toggled.connect(self._fit_rows)
+        self.soft_range.toggled.connect(self.update_diff)
+        self.keep_budget_enabled.toggled.connect(self._fit_rows)
         self.keep_budget_enabled.toggled.connect(self.update_diff)
         self.moment_scope.currentIndexChanged.connect(self.update_diff)
         self.keep_orientations.toggled.connect(self.update_diff)
@@ -705,6 +711,7 @@ class ProfileEditor(QDialog):
         self.decor_layout.setChecked(budget.get("decor_layout", KEEP_BUDGET_DEFAULTS_V7["decor_layout"]))
         self.delivery_form.setRowVisible(self.decor_layout, budget_scope and "decor_layout" in budget)
         self._fit_scope = budget_scope and fit
+        self.soft_range.setChecked(budget.get("fit_mode") == "range")
         self.fit_mode.setCurrentIndex(max(0, self.fit_mode.findData(budget.get("fit_mode", "content"))))
         self.fit_percent.setValue(budget.get("fit_percent", KEEP_BUDGET_DEFAULTS_V8["fit_percent"]))
         self.fit_count.setValue(budget.get("fit_count", KEEP_BUDGET_DEFAULTS_V8["fit_count"]))
@@ -714,7 +721,7 @@ class ProfileEditor(QDialog):
         if ceiling is not None:
             ceiling.setText(WARNING_CEILING_LABEL if warn else KEEP_BUDGET_FIELDS["target_max_percent"][0])
         self.keep_budget_enabled.setToolTip({5: BUDGET_TOOLTIP_V5, 6: BUDGET_TOOLTIP_V6, 7: BUDGET_TOOLTIP_V7,
-                                             8: BUDGET_TOOLTIP_V8}.get(
+                                             8: BUDGET_TOOLTIP_V8, 9: self.soft_range.toolTip()}.get(
             budget.get("version"), self.budget_tooltip_v3))
         if budget_scope:
             self.shoot_reference.setText(
@@ -773,7 +780,7 @@ class ProfileEditor(QDialog):
         if "keep_budget" in snapshot:
             old_budget = snapshot["keep_budget"]
             snapshot["keep_budget"] = dict(
-                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4, 5, 6, 7, 8) else {},
+                {"version": old_budget["version"]} if old_budget.get("version") in (2, 3, 4, 5, 6, 7, 8, 9) else {},
                 enabled=self.keep_budget_enabled.isChecked(),
                 **{k: w.value() for k, w in self.keep_budget_inputs.items() if k in old_budget})
             if "moment_scope" in old_budget:
@@ -787,6 +794,9 @@ class ProfileEditor(QDialog):
                                                fit_percent=self.fit_percent.value(),
                                                fit_count=self.fit_count.value(),
                                                fit_absolute=self.fit_absolute.isChecked())
+                if self.soft_range.isChecked():
+                    snapshot["keep_budget"].update(version=9, fit_mode="range", fit_absolute=False,
+                                                   target_min_percent=25, target_max_percent=30)
         if self.v9_compact.isEnabled():
             if self.v9_compact.isChecked():
                 snapshot["v9_recipe_version"] = 1
@@ -889,13 +899,18 @@ class ProfileEditor(QDialog):
             snapshot["keep_budget"] = dict({2: KEEP_BUDGET_DEFAULTS_V2, 3: KEEP_BUDGET_DEFAULTS_V3,
                                             4: KEEP_BUDGET_DEFAULTS_V4, 5: KEEP_BUDGET_DEFAULTS_V5,
                                             6: KEEP_BUDGET_DEFAULTS_V6, 7: KEEP_BUDGET_DEFAULTS_V7,
-                                            8: KEEP_BUDGET_DEFAULTS_V8}.get(
+                                            8: KEEP_BUDGET_DEFAULTS_V8, 9: KEEP_BUDGET_DEFAULTS_V9}.get(
                 self.original["keep_budget"].get("version"), KEEP_BUDGET_DEFAULTS))
         self.fill(snapshot)
 
     def _fit_rows(self):
         """v11.19 T1: show the fit rows that apply to the chosen mode."""
         scope, mode = getattr(self, "_fit_scope", False), self.fit_mode.currentData()
+        self.delivery_form.setRowVisible(self.soft_range, scope)
+        self.soft_range.setEnabled(self.keep_budget_enabled.isChecked())
+        if self.soft_range.isChecked():
+            self.fit_mode.setCurrentIndex(self.fit_mode.findData("content"))
+            scope = False
         self.delivery_form.setRowVisible(self.fit_mode, scope)
         self.delivery_form.setRowVisible(self.fit_percent, scope and mode == "percent")
         self.delivery_form.setRowVisible(self.fit_count, scope and mode == "count")

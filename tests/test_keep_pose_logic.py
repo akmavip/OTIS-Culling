@@ -139,7 +139,8 @@ def test_factory_v6_seeds_from_v5_once():   # factory is v7 since v11.17 (PD-02)
     with pytest.raises(ValueError):
         store.save_factory_delivery(dict(snap, keep_budget=dict(v5)), expected=snap)
     _, store = _store()
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V8
+    from otis_culling.domain.settings import KEEP_BUDGET_DEFAULTS_V9
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V9
 
 
 def test_v6_detail_text_pose():

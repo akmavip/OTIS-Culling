@@ -72,7 +72,7 @@ def is_reserve(decision, quality):
     # v11.17 PD-03: budget v7 writes the v6 marker key with version 7.
     return any(isinstance(m, dict) and m.get("version") in v and m.get("role") == "reserve"
                for m, v in ((quality.get(KEY), (1,)), (quality.get(KEY2), (2,)), (quality.get(KEY3), (3,)),
-                            (quality.get(KEY5), (5,)), (quality.get(KEY6), (6, 7, 8))))
+                            (quality.get(KEY5), (5,)), (quality.get(KEY6), (6, 7, 8, 9))))
 
 
 def _id(row):
@@ -183,7 +183,7 @@ def apply_keep_budget(records, settings, should_cancel=None, *, rank=None, ident
     if options is None or getattr(settings, "workflow_version", 2) != 3:
         _sync_final([row for row in records if id(row) in touched])
         return None
-    if options.get("version") in (6, 7, 8):
+    if options.get("version") in (6, 7, 8, 9):
         return _apply_v6(records, settings, options, touched, should_cancel, rank or _default_rank,
                          identity=identity)
     if options.get("version") == 5:
@@ -758,7 +758,9 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
         else:
             stats["rep_reserved"] += 1
     rep_ms = round((perf_counter() - rep_start) * 1000, 2)
-    fit = _fit(candidates, options, total, ranked, mark) if options.get("fit_mode", "content") != "content" else None
+    if options.get("fit_mode") == "range":
+        stats.update(_soft_range(candidates, total, cues, ranked, mark, should_cancel))
+    fit = _fit(candidates, options, total, ranked, mark) if options.get("fit_mode") in ("percent", "count") else None
     keep_after = sum(r.quality_evidence[KEY6]["role"] != "reserve" for r in candidates)
     limit = fit["fit_target"] if fit else floor(total * options["target_max_percent"] / 100)
     subject = encoder.stats
@@ -787,7 +789,11 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
                        layout_missing=subject["layout_missing"])
     if "fit_mode" in options:
         # v11.19 PD-F2: in v8 the old marks are hidden; only a fit target can warn.
-        summary.update(fit_mode=options["fit_mode"], over_ceiling=False, below_min=False)
+        summary.update(fit_mode=options["fit_mode"])
+        if options["fit_mode"] == "range":
+            summary.update(range_added=stats["range_added"], range_removed=stats["range_removed"])
+        if options["fit_mode"] != "range":
+            summary.update(over_ceiling=False, below_min=False)
         if fit:
             summary.update(fit, over_ceiling=keep_after > limit, below_min=keep_after < limit)
     _sync_final([row for row in records if id(row) in touched or KEY6 in row.quality_evidence])
@@ -796,6 +802,77 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     from ..diagnostics import timing
     timing.mark("KEEP_BUDGET_SUMMARY", **summary)
     return summary
+
+
+def _soft_range(candidates, total, cues, ranked, mark, should_cancel):
+    """Only change optional views. A quota alone is never evidence of redundancy."""
+    from . import keep_series as ks
+    from .lean_retrieval_v10 import check
+    from .variants import compare_variants
+    from collections import defaultdict
+
+    def marker(row):
+        return row.quality_evidence[KEY6]
+
+    by_series = defaultdict(list)
+    anchors = set()
+    alive = {}
+    for row in candidates:
+        m = marker(row)
+        if m["role"] != "reserve":
+            by_series[m["series_id"]].append(row)
+            alive[cues.position[id(row)]] = row
+        elif m.get("anchor_id"):
+            anchors.add(m["anchor_id"])
+    lo, hi = (total + 3) // 4, total * 3 // 10
+    delta = Counter()
+    if len(alive) > hi:
+        for members in sorted(by_series.values(), key=len, reverse=True):
+            if len(alive) <= hi:
+                break
+            if len(members) < 2:
+                continue
+            order = ranked(members)
+            for i in range(len(order)-1, 0, -1):
+                check(should_cancel)
+                if len(alive) <= hi:
+                    break
+                row = order[i]
+                m = marker(row)
+                if m["role"] != "keep" or _id(row) in anchors:
+                    continue
+                for win in order[:i]:
+                    if (ks.headcount(row) != ks.headcount(win) or not ks.same_series(cues, win, row)
+                            or cues.different_person(row, win)
+                            or compare_variants(win, row).state != "CONFIRMED"):
+                        continue
+                    row.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE",
+                                                      win, m["series_id"], m["pose_id"])
+                    anchors.add(_id(win))
+                    del alive[cues.position[id(row)]]
+                    delta["range_removed"] += 1
+                    break
+    elif len(alive) < lo:
+        # Only a pose-cap exclusion can be a genuinely additional view.
+        extras = [r for r in candidates if marker(r).get("cause") == "POSE"
+                  and r.decision.override is None and not _fit_warnings(r)]
+        for row in (ranked(extras) if extras else []):
+            check(should_cancel)
+            if len(alive) >= lo:
+                break
+            m = marker(row)
+            peers = by_series[m["series_id"]]
+            pos = cues.position[id(row)]
+            if not peers or any(ks.near_identical(cues, row, alive[j])
+                                for j in range(pos-ks.REP_FILES, pos+ks.REP_FILES+1) if j in alive):
+                continue
+            if any(compare_variants(row, other).state != "VARIANT" for other in peers):
+                continue
+            row.quality_evidence[KEY6] = mark("keep", None, None, None, m["series_id"], m["pose_id"])
+            alive[pos] = row
+            peers.append(row)
+            delta["range_added"] += 1
+    return delta
 
 
 FIT_ADD_TIERS = ("POSE", "REPRESENTATIVE", "MOMENT")
@@ -903,11 +980,18 @@ def budget_status(records):
                for r in records if r.quality_evidence.get("policy_result"))
     total = summary["denominator"]
     text = f"Ngân sách: Đạt {keep}/{total} ({keep * 100 / total:.1f}%) · Dự phòng {reserve}"
+    if summary.get("fit_mode") == "range":
+        text += " · mục tiêu 25–30%"
+        if summary.get("below_min"):
+            text += " · dưới mốc, không bù ảnh trùng"
+        if summary.get("over_ceiling"):
+            text += " · vượt mốc để giữ nội dung khác biệt hoặc ảnh được bảo vệ"
+        return text
     if summary.get("over_ceiling"):
         text += {5: " · vượt trần (cảnh báo)", 6: " · vượt trần (cảnh báo)", 7: " · vượt trần (cảnh báo)",
                  8: "", 2: " · vượt trần (còn ảnh không thể cắt)",
                  3: " · vượt trần (còn ảnh không thể cắt)"}.get(summary.get("version"), " · vượt trần do phủ loạt")
-    if summary.get("version") == 8 and summary.get("fit_target") is not None:
+    if summary.get("version") in (8, 9) and summary.get("fit_target") is not None:
         # v11.19 T1: a fit target replaces the warning marks.
         if summary.get("fit_short"):
             text += f" · thiếu {summary['fit_short']} so với mục tiêu {summary['fit_target']}"

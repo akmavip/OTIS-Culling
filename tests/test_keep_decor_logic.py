@@ -79,7 +79,8 @@ def test_factory_v7_seeds_from_v6_keeping_choices():                           #
     with pytest.raises(ValueError):
         store.save_factory_delivery(dict(snap, keep_budget=dict(v6)), expected=snap)
     _, store = _store()
-    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V8
+    from otis_culling.domain.settings import KEEP_BUDGET_DEFAULTS_V9
+    assert store.snapshot(FACTORY, "less_review")["keep_budget"] == KEEP_BUDGET_DEFAULTS_V9
 
 
 def test_keep_budget_lines_v7():
