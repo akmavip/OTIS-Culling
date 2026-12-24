@@ -240,3 +240,32 @@ JPG60 78.9s -> 66.6s (-15.6%), RAW24 RAW_ONLY 46.8s -> 37.9s
 (-19.0%), PAIR24 JPG+RAW 46.1s -> 35.9s (-22.0%). Every new run beat
 every old run in all scenarios; decision parity 0 diffs throughout.
 113 manifest tests passed, 1 Qt selector deselected (no PySide6).
+
+## OTIS V3 2026-12-24
+
+[Plan theo PR](../superpowers/plans/2026-12-24-otis-v3.md) • Nhánh perf/pr00-pr04 • Mốc review 9c55755 • Windows, CPython 3.12.16, PySide6 6.9.3, Pillow 12.3.0, OpenCV 5.1.0.95. Checkout không có AGENTS.md, engineering-contract hoặc bản plan cũ được dẫn đầu log. Chưa có bản build hoặc chứng nhận hiệu năng.
+
+| Phần | Đã triển khai trên nhánh | Cần xác minh |
+|---|---|---|
+| 00a/b, 01a/b | Xác minh từng family tại lượt chốt, không tin token cũ khi có prior, gộp primary, batch probe, sửa context và summary, giảm finalize/nhãn cảnh | I/O thực tế, thời gian kết thúc trên album lớn |
+| 02a | Giới hạn byte RGB còn sống, mẫu tốc độ trong pool, giới hạn hiển thị nhóm tạm | RAM, tốc độ đa ổ đĩa, giới hạn 10% và số lane. Không ép quét thử 2–14 lane trên dữ liệu khách |
+| 04a | PNG mức 2 | Fixture ngẫu nhiên 1600×1067 thu về 450 px, trung vị 9 lượt kỹ thuật. Mức 1 có 430.100 byte và 9,49 ms, mức 2 có 339.906 byte và 12,01 ms, optimize có 328.807 byte và 15,62 ms. Mức 2 chậm hơn 1 nhưng qua giới hạn dung lượng. Chưa đo trên ảnh thật |
+| V3-A | V9 range/content, điều khiển Gu và tương thích bản cũ | Owner nghiệm thu hai chế độ và kết quả cả phiên |
+| V3-B1/B2 | Đo tay preview, nhận diện cổ tay ngoài khung, xử lý xung đột, bảo vệ cử chỉ ở các tầng sau | Chưa chứng minh bằng ảnh cưới thật, nhất là ôm, sau lưng, tay nhỏ và nhóm đông. Thiếu bằng chứng vẫn có thể làm tăng Duyệt |
+| V3-C | Xác minh đại diện trực tiếp, liên kết Dự phòng, bảo vệ rộng/cận | Chưa có nhãn đo tỷ lệ dư. Chưa bật tìm thêm top 3 ngoài cửa sổ |
+| 05/06 | Có công cụ đọc trace, đo thời gian tới UI. Giữ nguyên model và đường tính DINO | Chờ profiling trước khi đổi inference, trì hoãn vector, cận khung hoặc tăng tính trước đặc trưng ngoài SceneStream |
+| 07 | CPU tiếp tục là chuẩn | Cần số đo ONNX và duyệt riêng GPU |
+
+**Bằng chứng kỹ thuật.** Bốn ca mới ban đầu thất bại về thay nguồn, gửi trùng, probe mất byte và 9 lượt probe tuần tự. Sau sửa đã qua. Test bổ sung phát hiện dispatcher tự dọn lane trước khi join trả về, đã chuyển chụp số lane lên trước khi báo dừng. Đã kiểm tra truyền ngân sách qua spawn và giải phóng khi close. Đã chạy đúng danh sách non-Qt của task 1–12 trong plan sau khi bỏ selector lặp, 36 passed. AST và diff check đạt. Tổng hợp có dùng fixture, model giả và thư mục model rỗng.
+
+**Sai lệch QA so với SPEC/05 §7.1 và §9.** Trong phiên này AI đã chạy thêm pytest toàn bộ và Qt offscreen trên Windows trước khi rà lại điều kiện duyệt QA riêng. Không lặp lại các lệnh này theo mặc định. Các lượt khảo sát trên bản giữa quá trình sửa và bản gốc không phải nghiệm thu bản cuối.
+
+| Lượt | Kết quả |
+|---|---|
+| Mốc 9c55755, bản giải nén từ git archive | 1.619 passed, 180 failed, 15 errors, 17 skipped |
+| V3 giữa quá trình sửa | 1.636 passed, 177 failed, 13 errors, 17 skipped |
+| Chạy lại phạm vi liên quan sau sửa, gồm tests/test_streaming.py và chế độ Gu | 280 passed, 1 failed. Test window_preview_is_pending_until_live_scored mong “Lỗi 0”, app hiện “Bỏ 0”, tái hiện trên 9c55755 |
+
+185 mục trùng cặp loại lỗi và tên test giữa hai lượt rộng. Trong 5 mục chỉ có ở lượt V3, 4 assertion về mặc định v8 đã cập nhật cho v9, vẫn giữ kiểm tra di trú và lưu bản cũ. Mục còn lại là lỗi Qt khi dọn test_act038_failed_settings_save_keeps_draft_open_for_retry, thiếu slot SourceFolders::_directory_loaded(QString). Test này đã failed trên cả hai bản. Chưa kết luận nguyên nhân teardown. Khác biệt đường dẫn checkout và thời gian chạy có thể ảnh hưởng kết quả. Không suy ra tất cả lỗi đã tồn tại hay nhánh sẵn sàng phát hành.
+
+**Chưa nghiệm thu 2 ảnh/s.** Không có bộ model đầy đủ hoặc album RAW có nhãn ở checkout. Chờ trace và nhãn owner theo plan. Báo tách thời gian và số ảnh dư, khách hoặc cử chỉ bị mất, lỗi lọt, tỷ lệ Duyệt và ID ảnh Dự phòng thiếu đại diện. Không bật thay đổi GPU hoặc cắt model dựa vào thử nghiệm mô phỏng.

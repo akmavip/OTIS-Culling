@@ -812,3 +812,12 @@ Migrations hiện dựa trên schema hiện có cùng markers; desktop catalog k
 Các bằng chứng crop/pixel/model evidence đã có trong SQLite/JSON snapshot là dữ liệu ảnh dẫn xuất. Khi thiết kế export, backup hoặc support bundle cần xét đúng dữ liệu này; không mô tả payload là “chỉ vài con số” hoặc “không chứa pixel”. Việc không lưu nguyên JPEG nguồn không đồng nghĩa không chứa nội dung thị giác.
 
 Nếu mục tiêu là tái tạo bản hiện tại, trạng thái chuẩn là: UI chỉ COPY; manual intent thắng trong các ranh giới policy được định nghĩa; mọi transfer dựa trên snapshot đã lưu và source evidence hiện hành; cancellation không hồi sinh run cũ; learning opt-in và không tự sửa quyết định. Bất kỳ thay đổi một trong các ranh giới đó cần ghi như thay đổi sản phẩm có chủ ý, với tests bảo vệ mới, thay vì được giấu trong một lần viết lại kiến trúc.
+
+
+## Bổ sung 24/12/2026 · Pipeline nhánh V3
+
+- Phiên pool liên tục gộp lượt đo đang chờ theo ID, path và xung đột ghép. Probe theo chỗ trống cửa sổ 24, kể cả RAW còn lại sau ghép. Commit theo thứ tự, gom lượt finalize sau khi nhận kết quả. Tính nhãn khi có cảnh có thể đóng. Mẫu nhóm tạm trong pool sau 16 ảnh đầu cập nhật mỗi 64 ảnh. Chốt cuối vẫn chạy đủ.
+- Khi chốt nguồn, coordinator xác minh lần lượt tại lúc dùng từng family. Không dùng bảng hash toàn album đã tính trước. Hash của lượt xác minh lại có purpose final. Probe không cấp quyền tái sử dụng bằng chứng.
+- Giới hạn decode và ngân sách byte RGB là hai cơ chế riêng. Dự trù 3 × chiều rộng × chiều cao tới close hoặc lỗi. Mức thử là 10% RAM khả dụng lúc tạo pool. Một frame lớn hơn có thể chạy một mình sau kiểm tra kích thước. Đây là ước lượng RGB, không bao gồm mọi cấp phát native. Planner RSS vẫn áp dụng.
+- Đối với mục tiêu ADAPTIVE đã quan sát, so trung vị ba cửa sổ liên tiếp được lấy mẫu khi còn việc, mỗi cửa sổ tối thiểu 24 kết quả thành công. Chọn mức thấp nhất đạt 95% tốc độ tốt nhất trong các mức đủ mẫu. Không tăng vượt planner, không tự mở thêm lượt chấm. Nếu không có hai mức so được, giữ planner. Mẫu throughput chỉ nằm trong phiên.
+- Factory v9 lưu bảng riêng. Trên CSDL có bảng v1–8, giữ đường đọc cũ đến khi chuyển. Không sửa snapshot lịch sử. Phiên bản tiền xử lý tay preview-only-v1 tách khóa raw observation và checkpoint, lưu hand_state theo người.

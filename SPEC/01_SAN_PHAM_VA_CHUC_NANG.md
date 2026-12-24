@@ -300,3 +300,8 @@ Trước khi có bộ đặc tả này, dự án từng có hồ sơ thiết k�
 12. Đối chiếu cả giao diện và dữ liệu: ảnh đúng nhưng count sai, hoặc count đúng nhưng target thao tác sai đều chưa đạt parity.
 
 Bằng chứng test nền tảng nằm trong các đường dẫn đã gắn từng mục. Kết quả chạy cụ thể, phạm vi fixture tổng hợp/ảnh thật và hash build được ghi ở tài liệu 05 và trong `dist/<candidate>/build-report.json` cho mỗi DEV build được yêu cầu; các báo cáo dist/release cũ là bằng chứng lịch sử.
+
+
+## Bổ sung 24/12/2026 · Nhánh thử nghiệm V3
+
+Gu mặc định mới dùng Keep Budget v9, mục tiêu mềm 25–30% toàn album. Tắt mục tiêu để chọn theo nội dung. Cả hai giữ bước lọc trùng. Không kéo ảnh cùng khoảnh khắc từ Dự phòng lên chỉ để bù. Không hạ ảnh duy nhất, ghim tay hoặc nguồn ghép theo tỷ lệ. Có thể thiếu hoặc vượt khoảng. Chế độ Fit chính xác cũ vẫn tách riêng. Định nghĩa Dự phòng và COPY không đổi. Đây là hành vi của nhánh review, chưa nghiệm thu phát hành.

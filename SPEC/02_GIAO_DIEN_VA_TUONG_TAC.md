@@ -563,3 +563,8 @@ Session, catalog, INI và LOCALAPPDATA thumbnail cache của lần chụp cuối
 12. **Không báo thành công theo animation.** Snapshot/review/COPY đều có kết quả lưu hoặc worker thật trước thay đổi trạng thái.
 
 Bản tái tạo đạt chức năng khi cùng một hành động tạo cùng dữ liệu và cùng trạng thái hiển thị. Bản tái tạo đạt hình thức khi các vùng, mật độ chữ, thứ tự nhãn, trạng thái hover/focus, crop và đường thoát khớp các hợp đồng trên trong phạm vi DPI đã kiểm chứng.
+
+
+## Bổ sung 24/12/2026 · Gu trên nhánh V3
+
+Trong Số ảnh Đạt, mục “Mục tiêu 25–30% ảnh Đạt” độc lập với bật/tắt Ngân sách giữ ảnh. Bật mục tiêu ẩn Fit cứng. Tắt mục tiêu trở về Theo nội dung và cho phép chọn Fit chính xác nếu muốn. Khi tắt Ngân sách giữ ảnh, công tắc tỷ lệ bị vô hiệu. Phần tóm tắt nêu thiếu/vượt mốc. Gu factory mới dùng v9. Bản đã lưu vẫn giữ lựa chọn cũ cho tới khi chủ động chuyển. Kiểm tra riêng hiển thị, lưu, mở lại, áp dụng và lọc lại trên máy owner.

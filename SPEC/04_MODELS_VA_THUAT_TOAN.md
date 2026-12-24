@@ -516,3 +516,10 @@ Không có precision/recall/false-reject rate trên một tập album khách đ�
 
 Việc rebuild cần giữ đúng tensor, file hash và thứ tự gate trước khi hiệu chỉnh. Nếu muốn thay model/threshold, phải tạo version bằng chứng mới và đo trên các buổi chụp tách riêng dùng hiệu chỉnh/kiểm định, gồm mắt nhỏ tự nhiên, cười nheo, profile/cúi, tóc/tay che, nhóm nhiều người, cử chỉ khác, không người, RAW/JPG khác preview. Tài liệu này cung cấp hợp đồng hành vi hiện tại; các chứng cứ hiệu năng/EXE và kiểm kê tài sản thuộc tài liệu 05 và báo cáo build, không được suy ra từ một lần đọc mã.
 
+
+
+## Bổ sung 24/12/2026 · Thuật toán nhánh V3
+
+Bỏ retry Hand Landmarker trên ảnh gốc. Đo bàn tay từ preview với ngưỡng lưu lòng bàn tay ≥19 px. Trạng thái measured, unknown, outside, ambiguous. Chỉ xét outside khi cổ tay có bằng chứng nằm ngoài khung và cả vùng crop dự kiến cũng ngoài. Vùng tay được gán chồng trên nửa diện tích vùng nhỏ hơn thì bỏ gán, giữ bất định. Mức chồng này là giả thuyết thử nghiệm cần xác minh trên nhóm đông. Không suy tay sau lưng khi thiếu điểm. Bên còn lại có thể bảo vệ cử chỉ độc lập. Dùng ghép danh tính thay vì thứ tự detector. Chênh lệch shape >0,34 hoặc cả khuỷu và cổ tay dịch >0,60 theo đơn vị vai là điều kiện bảo vệ bổ sung, chưa hiệu chỉnh bằng album thật.
+
+V9 bảo vệ khung hình tại bước moment và pose. Xếp hạng trước, giữ ảnh cố định rồi so với đại diện còn sống trong ±6 vị trí và ±10 giây khi có đủ giờ. pHash ≤40 hoặc DINO ≥0,97 chỉ chọn ứng viên. Yêu cầu so trực tiếp CONFIRMED và không có xung đột khách, hành động, khung hình. Đổi liên kết của ảnh phụ thuộc chỉ khi đã so được trực tiếp. Không tự bù chỗ trống bằng ảnh cùng dáng. Trên 30%, xét loạt nhiều ảnh trước và chỉ hạ ảnh phụ khi có đại diện tốt hơn đã xác minh. Dưới 25%, chỉ xét dự phòng do giới hạn dáng, không có cảnh báo, khác các đại diện trong loạt và qua rà trùng lân cận. Chế độ content bỏ bước tỷ lệ. Không đổi ngưỡng mắt, model, Table Coverage hoặc trần V10.

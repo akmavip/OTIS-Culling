@@ -183,3 +183,10 @@ Tên tệp catalog bên trong thư mục dữ liệu (`sessions-v3.db`, `manual_
 ## 9. Quy tắc cho người hoặc AI phát triển tiếp
 
 Nguồn quy tắc thực thi hiện hành: [AGENTS.md](../AGENTS.md), [engineering-contract v1.1](../docs/engineering-contract/00-START-HERE.md), [Decision Registry](../docs/engineering-contract/06-DECISION-REGISTRY.md), [Review Gates](../docs/engineering-contract/07-REVIEW-GATES.md). Tài liệu/spec lịch sử không được phép vượt các quyết định đã duyệt. Giữ nguyên source, model, cache, history, manual decisions và giao dịch; dùng đúng nhánh đã duyệt, không tự tạo repo khác. Chỉ chỉnh trong impact map, kiểm thử tối thiểu, ghi checkpoint và dùng logs thực của owner để đánh giá. Không tự chạy full suite, GUI, benchmark, full album, build/handoff hoặc thay EXE gốc. Nếu code và tài liệu mâu thuẫn, xác minh source và ghi blocker, không lấy hành vi sai hiện tại làm quyền thay đổi chính sách.
+
+
+## Bổ sung 24/12/2026 · Bằng chứng nhánh V3
+
+Áp dụng §7.1 và §9 cho mọi bước tiếp theo. [Plan từng PR](../docs/superpowers/plans/2026-12-24-otis-v3.md) liệt kê selector non-Qt được dùng. [Nhật ký](../docs/performance/IMPLEMENTATION_LOG.md#otis-v3-2026-12-24) phân biệt QA kỹ thuật và nghiệm thu của owner. Các phép thử lệch phạm vi đã được ghi riêng.
+
+Khi có trace mới của owner, dùng `python tools/v3_receipt.py <file.jsonl>` để đọc cục bộ. DONE_SHOWN có thời gian monotonic từ start_analysis và số kết quả OK, chỉ tính sau DONE_SAVED cùng trace và generation. Đây là thời điểm app yêu cầu cập nhật giao diện. Không đo thời điểm màn hình vật lý hoàn tất vẽ. Các thời gian tích lũy có thể chồng lấp. Không suy tốc độ cuối từ tổng thời gian riêng các worker.
