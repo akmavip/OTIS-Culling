@@ -258,8 +258,9 @@ class LocalFaceAnalyzer:
             face_box = (x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height)
             roi = rgb[y0:y1, x0:x1]
             if roi.size:
-                gray = grayscale_900(roi).astype(np.float64)
-                net = global_sharpness(roi)
+                gray900 = grayscale_900(roi)
+                gray = gray900.astype(np.float64)
+                net = global_sharpness(roi, gray=gray900)
                 sd = float(gray.std())
                 blur = normalized_face_blur(net, sd, x1 - x0)
         item = {

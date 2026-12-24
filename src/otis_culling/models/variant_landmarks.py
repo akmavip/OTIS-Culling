@@ -56,6 +56,11 @@ def _source_rgb(record, preview, frame_lease=None):
     else:
         full = frame_lease.get(path) if frame_lease is not None else None
         if full is None:
+            if frame_lease is not None and getattr(frame_lease, "attempted", False):
+                # PR-04: the guarded lease already tried this exact frame;
+                # a second unguarded full decode is pure duplicate work
+                # (and would bypass its fingerprint check).
+                raise ValueError("FULL_SOURCE_UNAVAILABLE")
             full = load_rgb(path, max_side=0)
     h,w = full.shape[:2]
     if abs((w/h) / (preview.shape[1]/preview.shape[0]) - 1) > .015:

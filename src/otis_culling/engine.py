@@ -20,7 +20,7 @@ from .core import CullingSettings, PhotoAsset, PhotoDecision, keep_quota, update
 from .sources.fingerprints import capture_source_fingerprints, FingerprintCancelled
 from .sources.exif import upright_size
 from .media.thumbnail_service import ThumbnailService
-from .analysis import RAW_EXTENSIONS, scan_folder, load_rgb, compute_phash256, hamming_distance256, global_sharpness, UnsupportedRawPreview
+from .analysis import RAW_EXTENSIONS, scan_folder, load_rgb, compute_phash256, grayscale_900, hamming_distance256, global_sharpness, UnsupportedRawPreview
 
 
 @dataclass
@@ -342,8 +342,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                                              raw=raw_lease,gate=getattr(strategy,"full_res_gate",None))
             record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
                                                     opts.workflow_version,selector_version=selector_version)
-            record.phash = compute_phash256(rgb)
-            record.sharpness = global_sharpness(rgb)
+            gray900 = grayscale_900(rgb)   # PR-04: one shared derived view
+            record.phash = compute_phash256(rgb, gray=gray900)
+            record.sharpness = global_sharpness(rgb, gray=gray900)
             record.thumbnail_png = measured("ASSET_THUMBNAIL",_make_thumbnail,rgb)
             record.color_signature = _signature(rgb)
             # Darkness is diagnostic only; absence of face evidence is UNKNOWN.

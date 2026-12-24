@@ -160,3 +160,28 @@ Final family verification and transfer hash untouched.
   (empty-store zero hash calls, error keeps probing, typed results,
   executor reuse/close, cancel releases threads, real store check);
   with ordinary + continuous selectors 21 passed.
+
+## PR-04 — Preview/frame reuse
+
+Status: DONE on VM branch (pending owner review).
+
+- Already present (SKIP): embedded-preview-first decode, canonical
+  1600px frame, analysis thumbnail from that frame (never mixed with
+  direct-450), lazy `FrameLease` with before/after fingerprint guard,
+  one full decode per lease with reuse counter.
+- Shared derived view: `grayscale_900` computed once per asset in
+  `engine.analyze_asset` and once per face ROI in `face.py`, passed to
+  `compute_phash256`/`global_sharpness` via optional `gray=` (exact
+  same array; parity test proves identical pHash/sharpness). Other
+  metrics keep their own preprocessing: motion/global-blur use
+  different sizes/interpolations, so sharing them would change values.
+- No second full decode: a failed *attempted* lease now blocks the
+  unguarded fallback decode in `variant_landmarks._source_rgb` and
+  reports handled in `FrameLease.face_source`. An unattempted lease
+  (incompatible media) keeps the old fallback path.
+- No conditional-inference skipping added: face/pose/hand conditions
+  unchanged (plan requires separate quality QA for that).
+- Tests (TDD, red first): `tests/test_perf_frame_logic.py` 5 passed;
+  core + rgb parity + v9 r3 = 24 passed with it; v11 raw + engine
+  9 passed. `tests/test_full_preview_logic.py` NOT RUN (Qt import,
+  no PySide6 on VM).

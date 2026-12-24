@@ -206,9 +206,15 @@ def grayscale_900(rgb: np.ndarray) -> np.ndarray:
     return gray
 
 
-def compute_phash256(rgb: np.ndarray) -> bytes:
-    """Source-derived 64x64 DCT/16x16 pHash, 256 bits, little bitorder."""
-    gray = grayscale_900(rgb)
+def compute_phash256(rgb: np.ndarray, gray: np.ndarray | None = None) -> bytes:
+    """Source-derived 64x64 DCT/16x16 pHash, 256 bits, little bitorder.
+
+    ``gray`` may carry a precomputed grayscale_900(rgb) (PR-04 shared
+    preprocessing); it must be exactly that array, never a different
+    resize/interpolation.
+    """
+    if gray is None:
+        gray = grayscale_900(rgb)
     small = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
     components = cv2.dct(small)[:16, :16].reshape(-1)
     median = float(np.median(components[1:]))
@@ -224,8 +230,9 @@ def hamming_distance256(a: bytes, b: bytes) -> int:
     return sum((x ^ y).bit_count() for x, y in zip(a, b))
 
 
-def global_sharpness(rgb: np.ndarray) -> float:
-    gray = grayscale_900(rgb)
+def global_sharpness(rgb: np.ndarray, gray: np.ndarray | None = None) -> float:
+    if gray is None:
+        gray = grayscale_900(rgb)
     if gray.size == 0:
         raise ValueError("EMPTY_IMAGE")
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())

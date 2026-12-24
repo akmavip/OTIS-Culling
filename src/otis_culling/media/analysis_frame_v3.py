@@ -103,7 +103,9 @@ class FrameLease:
                     if im.width*im.height>80_000_000 or max(im.size)<=max(preview.shape[:2]):
                         return None,True
             full=self.get(path)
-            return (Image.fromarray(full),True) if full is not None else (None,False)
+            # PR-04: an attempted lease that failed must not trigger a
+            # second unguarded decode in the caller.
+            return (Image.fromarray(full),True) if full is not None else (None,self.attempted)
         except (OSError,ValueError,RuntimeError,MemoryError,Image.DecompressionBombError):
             return None,False
 
