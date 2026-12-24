@@ -61,6 +61,8 @@ def _serve(conn,stop,face,blink,settings,strategy):
         set_worker_thread_limit(1)
         from ..engine import analyze_asset
         from ..diagnostics import timing
+        from ..sources.fingerprints import set_io_gate
+        set_io_gate(getattr(strategy,"io_gate",None))
         from ..models.variant_landmarks import close_variant_worker
         analyzer=_FaceInWorker(face,blink,settings)
         conn.send(("ready",os.getpid()))
@@ -200,9 +202,27 @@ class OrderedAnalysisPool:
         self._completed_total=0
         self._max_outstanding=0
         self._closed=False
+        # PR-02: enforce the planner's k concurrent spikes with a real
+        # token gate around full-res decode, and bound concurrent lane
+        # hash reads with an I/O budget separate from the CPU lane count.
+        from .perf_planner import io_workers_for
+        try:
+            import psutil
+            cores=psutil.cpu_count(logical=False)
+        except Exception:
+            cores=None
+        self.io_workers=io_workers_for(cores)
+        self._full_res_gate=self.ctx.Semaphore(self.SPIKES_CONCURRENT)
+        self._io_gate=self.ctx.Semaphore(self.io_workers)
 
     def _start(self):
-        lane=_Lane(self.ctx,self.face,self.blink,self.settings,self.strategy)
+        strategy=self.strategy
+        try:
+            from dataclasses import replace as _replace
+            strategy=_replace(strategy,full_res_gate=self._full_res_gate,io_gate=self._io_gate)
+        except Exception:
+            pass   # strategy without gate fields: lanes run ungated as before
+        lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy)
         with self._lanes_lock:
             self.lanes.append(lane)
         if lane.receive(self.cancel,monotonic()+45)[0]!="ready":
@@ -366,6 +386,12 @@ class OrderedAnalysisPool:
         self._close_lanes()
         with self._cond:
             self._cond.notify_all()
+        from ..diagnostics import timing
+        timing.mark("PERF_LANE_SUMMARY",submitted=self._seq,
+                    completed=self._completed_total,stale=self._abandoned_total,
+                    max_inflight=self._max_outstanding,workers_io=self.io_workers,
+                    lanes_target=len(self.lanes),
+                    fallback_reason=type(self._dispatch_error).__name__ if self._dispatch_error else None)
         self._write_profile()
 
     def _seed_from_profile(self,assets):
@@ -536,6 +562,8 @@ class OrderedAnalysisPool:
                 continue
             lane=self._idle_lane()
             if lane is None:
+                from ..diagnostics import timing
+                timing.perf_count("idle_reason",reason="no_idle_lane")
                 return sent
             pending.popleft()
             self._dispatch_to_lane(lane,seq,asset)

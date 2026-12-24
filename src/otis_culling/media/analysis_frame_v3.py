@@ -26,7 +26,7 @@ def raster_dimensions(path):
 
 
 class FrameLease:
-    def __init__(self,source_key,preview,full_loader,*,should_cancel=None,compatible=False,raw=False):
+    def __init__(self,source_key,preview,full_loader,*,should_cancel=None,compatible=False,raw=False,gate=None):
         self.path,self.fingerprint=source_key
         self.preview=preview
         self.loader=full_loader
@@ -37,6 +37,7 @@ class FrameLease:
         self.attempted=False
         self.closed=False
         self.reused=0
+        self.gate=gate  # PR-02 full-res decode token (spike bound)
 
     def get(self,path):
         if self.closed or path!=self.path or (not self.raw and not self.compatible and path.suffix.lower() not in {".jpg",".jpeg"}):
@@ -62,10 +63,18 @@ class FrameLease:
             before=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_before").get(str(path))
             if before!=self.fingerprint:
                 return None
-            if self.raw:
-                full=timing.measure_call("V11_RAW_SENSOR_DECODE",self.loader,path)
-            else:
-                full=self.loader(path,max_side=0)
+            if self.gate is not None:
+                while not self.gate.acquire(timeout=0.05):
+                    if self.cancel and self.cancel():
+                        raise FingerprintCancelled()
+            try:
+                if self.raw:
+                    full=timing.measure_call("V11_RAW_SENSOR_DECODE",self.loader,path)
+                else:
+                    full=self.loader(path,max_side=0)
+            finally:
+                if self.gate is not None:
+                    self.gate.release()
             if full is None:
                 return None
             after=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_after").get(str(path))

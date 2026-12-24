@@ -12,6 +12,20 @@ class FingerprintCancelled(Exception):
     """The caller cancelled between read-only hash blocks."""
 
 
+_io_gate = None
+
+
+def set_io_gate(gate):
+    """PR-02: bound concurrent full-file hash reads in lane processes.
+
+    The gate is a semaphore-like object (acquire(timeout=)/release()).
+    Coordinator/probe/prefetch paths stay ungated: they are already
+    bounded by their own worker counts.
+    """
+    global _io_gate
+    _io_gate = gate
+
+
 def _identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
@@ -29,6 +43,24 @@ def _safe_stat(path: Path):
     return info
 
 
+def _hash_member(path, before, digest, should_cancel):
+    """Read one member under its identity checks; returns (bytes, after)."""
+    with path.open("rb") as source:
+        if _identity(os.fstat(source.fileno())) != _identity(before):
+            raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+        read_bytes = 0
+        while True:
+            if should_cancel is not None and should_cancel():
+                raise FingerprintCancelled()
+            block = source.read(1024 * 1024)
+            if not block:
+                break
+            read_bytes += len(block)
+            digest.update(block)
+        after = os.fstat(source.fileno())
+    return read_bytes, after
+
+
 def capture_source_fingerprints(
     paths: Iterable[Path], should_cancel: Callable[[], bool] | None = None,
     *, purpose: str = "unspecified",
@@ -42,19 +74,16 @@ def capture_source_fingerprints(
     for path in dict.fromkeys(Path(member) for member in paths):
         before = _safe_stat(path)
         digest = sha256()
-        with path.open("rb") as source:
-            if _identity(os.fstat(source.fileno())) != _identity(before):
-                raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
-            read_bytes = 0
-            while True:
+        gate = _io_gate
+        if gate is not None:
+            while not gate.acquire(timeout=0.05):
                 if should_cancel is not None and should_cancel():
                     raise FingerprintCancelled()
-                block = source.read(1024 * 1024)
-                if not block:
-                    break
-                read_bytes += len(block)
-                digest.update(block)
-            after = os.fstat(source.fileno())
+        try:
+            read_bytes, after = _hash_member(path, before, digest, should_cancel)
+        finally:
+            if gate is not None:
+                gate.release()
         if _identity(before) != _identity(after) or (
             _identity(after) != _identity(_safe_stat(path))
         ):
@@ -67,7 +96,6 @@ def capture_source_fingerprints(
         timing.perf_count("hash_calls", purpose=purpose)
         timing.perf_count("logical_bytes", read_bytes, purpose=purpose)
     return result
-
 
 def preview_metadata_matches(paths: Iterable[Path], saved: dict[str, dict]) -> bool:
     """Cheap rejection before hashing; metadata alone never verifies content."""

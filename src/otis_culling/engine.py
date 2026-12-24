@@ -339,7 +339,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                     frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,
                                              load_raw_sensor_rgb if raw_lease else load_rgb,
                                              should_cancel=should_cancel,compatible=selector_version==4 and strategy.compatible_media,
-                                             raw=raw_lease)
+                                             raw=raw_lease,gate=getattr(strategy,"full_res_gate",None))
             record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
                                                     opts.workflow_version,selector_version=selector_version)
             record.phash = compute_phash256(rgb)

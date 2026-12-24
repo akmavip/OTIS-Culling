@@ -66,3 +66,16 @@ def batch_limit(available,measured_bytes,supported_batches):
         return 1
     limit=max(1,int(max(0,available)*.6)//measured_bytes)
     return max([1]+[b for b in allowed if b<=limit])
+
+
+def io_workers_for(cores):
+    """PR-02: initial concurrent full-file read budget for one run.
+
+    Conservative while source media class (SSD/HDD/removable/network) is
+    unknown: 2 readers on small/unknown machines, 4 otherwise. This caps
+    one run's lane hash reads, not the whole machine; raising it needs
+    observed source throughput, not a guess.
+    """
+    if type(cores) is not int or cores < 1:
+        return 2
+    return 2 if cores <= 4 else 4

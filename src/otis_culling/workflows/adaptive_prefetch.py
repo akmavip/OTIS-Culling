@@ -47,6 +47,12 @@ class RunStrategy:
     auto: bool = False
     compatible_media: bool = False
     parallel_analysis: bool = False
+    # PR-02: cross-process token gates created by the pool for its lanes.
+    # full_res_gate enforces the planner's k concurrent spike assumption
+    # around full-resolution decode; io_gate bounds concurrent full-file
+    # hash reads. None on serial/prefetch paths (already bounded there).
+    full_res_gate: object = None
+    io_gate: object = None
 
 
 def hardware_budget():
@@ -87,12 +93,42 @@ def jpeg_dimensions(asset):
         return None
 
 
+_dimension_memo = {}
+_DIMENSION_MEMO_MAX = 4096
+
+
+def clear_dimension_memo():
+    _dimension_memo.clear()
+
+
 def media_dimensions(asset):
+    """Header dimensions, memoized by file identity (PR-02).
+
+    Lane admission re-evaluates pending assets repeatedly; re-opening every
+    header each time is pure overhead. The memo key carries size+mtime_ns
+    from stat, so a changed file is re-read. Scheduling only: dimensions
+    never substitute for SHA/measurement.
+    """
+    from pathlib import Path
+    path = Path(asset.path)
+    try:
+        info = path.stat()
+        key = (str(path), info.st_size, info.st_mtime_ns, asset.media_type)
+    except OSError:
+        key = None
+    if key is not None and key in _dimension_memo:
+        return _dimension_memo[key]
     from ..media.analysis_frame_v3 import raster_dimensions
-    if asset.media_type=="RAW":
+    if asset.media_type == "RAW":
         from ..sources.raw_header import raw_dimensions
-        return raw_dimensions(asset.path)
-    return raster_dimensions(asset.path)
+        size = raw_dimensions(path)
+    else:
+        size = raster_dimensions(path)
+    if key is not None:
+        if len(_dimension_memo) >= _DIMENSION_MEMO_MAX:
+            _dimension_memo.clear()
+        _dimension_memo[key] = size
+    return size
 
 
 def prepare_input(asset,dimensions,reservation,cancel,*,compatible=False):

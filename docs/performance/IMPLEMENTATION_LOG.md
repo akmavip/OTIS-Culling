@@ -107,3 +107,32 @@ Status: DONE on VM branch (pending owner review).
   is PR-02. Deferred RAW-only assets score after manifest, so an album
   that is mostly RAW in JPG+RAW mode gets its lane work late (correct,
   but watch on owner QA).
+
+## PR-02 — Adaptive lane and I/O admission
+
+Status: DONE on VM branch (pending owner review).
+
+- Already present (SKIP): hard cap 16, physical-cores−2 CPU bound, RAM
+  typical/spike planner, witness + lane-profile seed, shrink hysteresis
+  with immediate pop on memory pressure, native threads = 1 per lane.
+- `media_dimensions()` memoized by (path, size, mtime_ns, media_type),
+  bounded 4096 entries: `_target()` no longer re-opens every pending
+  header on each admission evaluation. Scheduling only, never identity.
+- Spike assumption enforced: pool creates a cross-process token gate
+  (`SPIKES_CONCURRENT=2`) passed via `RunStrategy.full_res_gate` to
+  `FrameLease`, which holds it only around full-resolution decode and
+  stays cancel-responsive while waiting. Planner k=2 is now a bound,
+  not a hope (test shows ungated k=16 admits far fewer lanes).
+- I/O budget separate from CPU lanes: `io_workers_for(cores)` = 2 on
+  small/unknown machines, 4 otherwise (initial per-run cap while media
+  class is unknown); lane hash reads acquire `io_gate` per file in
+  `capture_source_fingerprints`. Probe/prefetch stay bounded by their
+  own worker counts.
+- Wait reasons counted (`idle_reason=no_idle_lane`, reorder
+  backpressure event already existed); `PERF_LANE_SUMMARY` at pool close
+  with submitted/completed/stale/max_inflight/workers_io/fallback reason.
+- Tests (TDD, red first): `tests/test_perf_adaptive_logic.py` 6 passed;
+  with lane planner + pool + continuous selectors 31 passed.
+- Risk for owner QA: semaphore objects travel to spawned lanes inside
+  the strategy dataclass; fake-lane tests cannot prove Windows spawn
+  pickling — first real pool run on the owner PC is the witness.
