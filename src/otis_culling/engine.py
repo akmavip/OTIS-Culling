@@ -204,10 +204,9 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
     """Score one logical asset. Late sidecars only require new member fingerprints.
 
     ``verified_fingerprints`` is a run-local token: full SHA-256 family
-    fingerprints captured by the coordinator at final-manifest closure
-    moments earlier in this same run. It is honoured only when its keys
-    are exactly this asset's family; anything else falls back to a fresh
-    capture. It never replaces post/final verification of other reads.
+    fingerprints for a first cold read only. Reuse of a previous row,
+    checkpoints and the final stream pass always require a fresh capture.
+    This optional hint never replaces post-read verification.
     """
     from .storage.analysis_checkpoints import retryable_analysis
     from time import perf_counter
@@ -243,11 +242,14 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             pass
 
     try:
-        if (verified_fingerprints is not None
+        if (verified_fingerprints is not None and prior is None and force_cold
+                and checkpoint_store is None and not resume_cached
                 and set(verified_fingerprints) == {str(member) for member in family}):
             record.source_fingerprints = verified_fingerprints
         else:
-            record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel,purpose="pre")
+            purpose = "final" if prior is not None and publish_raw else "pre"
+            record.source_fingerprints = measured("ASSET_SOURCE_HASH", capture_source_fingerprints,
+                                                  family, should_cancel=should_cancel, purpose=purpose)
         fingerprints = record.source_fingerprints
         primary = fingerprints[str(asset.path)]
         from_raw = raw_reused is not None and asset.asset_id in raw_reused

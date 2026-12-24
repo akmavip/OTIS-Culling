@@ -206,7 +206,9 @@ class OrderedAnalysisPool:
         # PR-02: enforce the planner's k concurrent spikes with a real
         # token gate around full-res decode, and bound concurrent lane
         # hash reads with an I/O budget separate from the CPU lane count.
-        from .perf_planner import io_workers_for
+        from .perf_planner import io_workers_for, ThroughputWindows
+        self._throughput = ThroughputWindows()
+        self._sample_media = None
         try:
             import psutil
             cores=psutil.cpu_count(logical=False)
@@ -294,7 +296,10 @@ class OrderedAnalysisPool:
         plan=plan_lanes(m.total,min(m.total,m.available+owned),cores,typical,spike,self.SPIKES_CONCURRENT)
         timing.mark("V11_ANALYSIS_PLAN",workers=plan.workers,budget_bytes=plan.budget_bytes,
                     limit=plan.limit,reason=plan.reason,**fields)
-        return plan.workers,plan.reason
+        target = self._throughput.limit(plan.workers) if plan.reason == "ADAPTIVE" else plan.workers
+        if target < plan.workers:
+            timing.mark("LANE_THROUGHPUT_LIMIT", workers=target, planner=plan.workers)
+        return target,plan.reason
 
     def submit(self,asset):
         """PR-01: admit one asset; returns its sequence identity.
@@ -511,6 +516,18 @@ class OrderedAnalysisPool:
                             try:self._update_lanes(target,reason)
                             except Exception as exc:self._fail(exc);return
                     sent=self._send_ready(pending)
+                # Only compare homogeneous runs under sustained demand. Discard
+                # partial windows at starvation, reordering or a media transition.
+                if sent or collected:
+                    media = {getattr(a, "media_type", None) for a in self._sent.copy().values()}
+                    current = next(iter(media)) if len(media) == 1 else None
+                    if current != self._sample_media:
+                        self._throughput.rates.clear()
+                        self._throughput.start = None
+                        self._sample_media = current
+                    self._throughput.observe(len(self.lanes), self._completed_total - self._serial_retries,
+                                             monotonic(), busy=bool(pending) and not self._in_backpressure
+                                             and current is not None)
                 if not pending and not sent and not collected:
                     try:pending.append(self._feed.get(timeout=0.02))
                     except Empty:pass

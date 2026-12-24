@@ -79,3 +79,33 @@ def io_workers_for(cores):
     if type(cores) is not int or cores < 1:
         return 2
     return 2 if cores <= 4 else 4
+
+
+class ThroughputWindows:
+    """Compare only sustained, naturally observed worker counts in this run."""
+    def __init__(self):
+        self.start = None
+        self.rates = {}
+
+    def observe(self, lanes, completed, now, *, busy):
+        if not busy or lanes < 2:
+            self.start = None
+            return
+        if self.start is None or lanes != self.start[0]:
+            self.start = lanes, completed, now
+            return
+        _, previous, started = self.start
+        if completed - previous >= 24 and now > started:
+            rates = self.rates.setdefault(lanes, [])
+            rates.append((completed - previous) / (now - started))
+            del rates[:-3]
+            self.start = lanes, completed, now
+
+    def limit(self, safe_target):
+        from statistics import median
+        observed = {n: median(rates) for n, rates in self.rates.items()
+                    if n <= safe_target and len(rates) == 3}
+        if safe_target not in observed or len(observed) < 2:
+            return safe_target
+        threshold = .95 * max(observed.values())
+        return min(n for n in observed if observed[n] >= threshold)

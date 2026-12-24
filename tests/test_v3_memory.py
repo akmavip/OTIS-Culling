@@ -47,3 +47,23 @@ def test_spawned_worker_budget_is_shared():
     worker.close()
     assert budget.used.value == 128
     budget.release(128)
+
+
+def test_lane_limit_requires_sustained_comparable_windows():
+    from otis_culling.performance.perf_planner import ThroughputWindows
+    window = ThroughputWindows()
+    now, done = 0., 0
+    for lanes, seconds in ((4, 10.), (6, 9.6)):
+        window.observe(lanes, done, now, busy=True)
+        for _ in range(3):
+            now += seconds
+            done += 24
+            window.observe(lanes, done, now, busy=True)
+    assert window.limit(6) == 4
+    assert window.limit(8) == 8  # an unmeasured safe target is not suppressed
+    assert window.limit(2) == 2  # never exceed the planner
+    for _ in range(4):
+        now += 20
+        done += 24
+        window.observe(4, done, now, busy=False)
+    assert window.limit(6) == 4

@@ -111,3 +111,20 @@ def test_real_dispatcher_summary_before_shutdown(monkeypatch):
         pool.close()
     assert len(summaries) == 1
     assert summaries[0]["lanes_target"] >= 1
+
+
+def test_stale_first_read_hint_cannot_authorize_prior(tmp_path):
+    from otis_culling.engine import analyze_asset
+    from otis_culling.core import PhotoAsset
+    path = tmp_path / "frame.jpg"
+    jpeg(path, "red")
+    asset = PhotoAsset("frame", path, tmp_path, path.name)
+    opts = CullingSettings(workflow_version=3)
+    prior = analyze_asset(asset, opts, force_cold=True)
+    old = prior.source_fingerprints
+    jpeg(path, "blue")
+    with timing.perf_run() as counts:
+        row = analyze_asset(asset, opts, prior=prior, force_cold=True, verified_fingerprints=old)
+    assert counts.snapshot()["hash_calls|purpose=final"] == 1
+    assert row.source_fingerprints != old
+    assert row.source_fingerprints == capture_source_fingerprints([path])
