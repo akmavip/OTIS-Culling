@@ -99,11 +99,11 @@ def prepare_input(asset,dimensions,reservation,cancel,*,compatible=False):
     from ..analysis import load_rgb
     family=(asset.path,*asset.companions)
     try:
-        before=capture_source_fingerprints(family,cancel)
+        before=capture_source_fingerprints(family,cancel,purpose="prefetch_before")
         if (media_dimensions(asset) if compatible else jpeg_dimensions(asset))!=dimensions:
             return None
         rgb=load_rgb(asset.path)
-        after=capture_source_fingerprints(family,cancel)
+        after=capture_source_fingerprints(family,cancel,purpose="prefetch_after")
         if before!=after:
             return None
         rgb.setflags(write=False)

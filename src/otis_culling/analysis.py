@@ -173,6 +173,9 @@ def load_rgb(path: Path, max_side: int = 1600) -> np.ndarray:
     """Return EXIF-upright contiguous RGB uint8; never writes source."""
     source = Path(path)
     is_raw = source.suffix.lower() in RAW_EXTENSIONS
+    from .diagnostics import timing as _timing
+    _timing.perf_count("decode_calls", kind="raw_preview" if is_raw else "raster",
+                       frame="full" if max_side == 0 else "preview")
     with (_decode_raw_preview(source) if is_raw else Image.open(source)) as image:
         if not is_raw:
             # Decode before resizing, preserving the original upright Lanczos input.

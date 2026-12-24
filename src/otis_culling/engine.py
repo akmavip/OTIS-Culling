@@ -233,7 +233,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             pass
 
     try:
-        record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel)
+        record.source_fingerprints = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,family,should_cancel=should_cancel,purpose="pre")
         fingerprints = record.source_fingerprints
         primary = fingerprints[str(asset.path)]
         from_raw = raw_reused is not None and asset.asset_id in raw_reused
@@ -251,6 +251,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             try:
                 raw = checkpoint_store.get_observation(observation_key, asset, fingerprints)
                 timing.mark("RAW_OBSERVATION_LOOKUP", hit=raw is not None)
+                timing.perf_count("cache_lookup", namespace="raw_observation",
+                                  result="hit" if raw is not None else "miss")
             except sqlite3.Error as exc:
                 timing.mark("RAW_OBSERVATION_LOOKUP", hit=False, error=type(exc).__name__)
         if (raw is None and observation_key is None and cached is None
@@ -264,7 +266,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
             # Use the cold thumbnail pixel path so later embeddings are comparable.
             cached_png = thumbnails.get_analysis(asset, primary) if thumbnails is not None else None
             record.thumbnail_png = cached_png or _make_thumbnail(load_rgb(asset.path))
-            if capture_source_fingerprints(family, should_cancel) != fingerprints:
+            if capture_source_fingerprints(family, should_cancel, purpose="cache_restore") != fingerprints:
                 raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
             canonical_thumbnail_verified = True
             if cached_png is None:
@@ -292,7 +294,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                     # The prior path historically resized directly to 450. Its
                     # blob must never replace a thumbnail made from the 1600px frame.
                     try:
-                        unchanged = capture_source_fingerprints((asset.path,), should_cancel)
+                        unchanged = capture_source_fingerprints((asset.path,), should_cancel, purpose="thumbnail")
                     except OSError:
                         unchanged = {}
                     if unchanged.get(str(asset.path)) == primary:
@@ -420,7 +422,7 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                 # Tie newly measured pixels to their hash even when the camera
                 # card or a copying process changes the file during inference.
                 verify = family if observation_key is not None and publish_raw else (asset.path,)
-                after = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,verify,should_cancel)
+                after = measured("ASSET_SOURCE_HASH",capture_source_fingerprints,verify,should_cancel,purpose="post")
                 if any(fingerprints[path] != fingerprint for path, fingerprint in after.items()):
                     raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
                 canonical_thumbnail_verified = True

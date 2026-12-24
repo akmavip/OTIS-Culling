@@ -5,11 +5,72 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from threading import Lock
 
 _run_path = ContextVar("otis_timing_path", default=None)
 _shoot_trace = ContextVar("otis_shoot_trace", default=None)
 _fields = ContextVar("otis_timing_fields", default=None)
 _capture = ContextVar("otis_timing_capture", default=None)
+_perf = ContextVar("otis_perf_counters", default=None)
+
+
+class PerfCounters:
+    """Run-local aggregate counters (PR-00). Counts only; never paths/content.
+
+    Keys are ``name|dim=value,...`` with dimensions sorted, so a summary is
+    one flat JSON-able mapping. Thread-safe: probe threads and the
+    coordinator may count into the same run.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._counts = {}
+
+    def add(self, name, amount=1, **dims):
+        key = name
+        if dims:
+            key += "|" + ",".join(f"{k}={dims[k]}" for k in sorted(dims))
+        with self._lock:
+            self._counts[key] = self._counts.get(key, 0) + amount
+
+    def snapshot(self):
+        with self._lock:
+            return dict(sorted(self._counts.items()))
+
+
+def current_perf_counters():
+    return _perf.get()
+
+
+@contextmanager
+def perf_run():
+    """Enable perf counters for this context; reentrant (nested reuses)."""
+    existing = _perf.get()
+    if existing is not None:
+        yield existing
+        return
+    counters = PerfCounters()
+    token = _perf.set(counters)
+    try:
+        yield counters
+    finally:
+        _perf.reset(token)
+
+
+def perf_count(name, amount=1, **dims):
+    """Count one perf fact. No-op when counters are off.
+
+    Inside a worker ``capture_events()`` scope the count rides back to the
+    coordinator as a PERF_COUNT event instead of being lost in the lane.
+    Dimensions must be plain scalars (purpose, reason, ...), never paths.
+    """
+    counters = _perf.get()
+    if counters is not None:
+        counters.add(name, amount, **dims)
+        return
+    captured = _capture.get()
+    if captured is not None and len(captured) < 2048:
+        captured.append(("PERF_COUNT", {"name": name, "amount": amount, **dims}))
 
 @contextmanager
 def capture_events():
@@ -85,11 +146,25 @@ def mark(event, **values):
     captured=_capture.get()
     if captured is not None:
         if len(captured)<2048 or event=="ASSET_DONE":
+            # PR-00: perf summary fields join the whitelist; paths and asset
+            # IDs still never cross from a lane into the coordinator log.
             allowed={"elapsed_ms","provider","origin","status","analysis_pass","hit","attempted","reuse",
                      "decoded","bytes","source_dimensions_known","source_width","source_height","frame_width",
-                     "frame_height","clock_kind","reason"}
+                     "frame_height","clock_kind","reason","purpose","hash_calls","logical_bytes",
+                     "submitted","completed","committed","stale","cancelled","max_inflight",
+                     "max_reorder","reserved_bytes_peak","avoided_probe","workers_io","lanes_target",
+                     "limit","queue_depth","name","amount","idle_reason","fallback_reason"}
             captured.append((event,{k:v for k,v in values.items() if k in allowed and
                                     (v is None or type(v) in (bool,int,float,str))}))
+        return
+    if event=="PERF_COUNT":
+        # A lane's counter replayed by the coordinator: fold, do not log raw.
+        name=values.pop("name",None)
+        amount=values.pop("amount",1)
+        values.pop("worker_pid",None)
+        if name:
+            perf_count(name,amount,**{k:v for k,v in values.items()
+                                      if type(v) in (bool,int,float,str)})
         return
     path = _run_path.get() or os.environ.get("OTIS_CULLING_TIMING_LOG")
     if not path:

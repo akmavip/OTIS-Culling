@@ -30,8 +30,14 @@ def _safe_stat(path: Path):
 
 
 def capture_source_fingerprints(
-    paths: Iterable[Path], should_cancel: Callable[[], bool] | None = None
+    paths: Iterable[Path], should_cancel: Callable[[], bool] | None = None,
+    *, purpose: str = "unspecified",
 ) -> dict[str, dict]:
+    """Full SHA-256 per member. ``purpose`` only labels PR-00 counters:
+    hash_calls and logical bytes actually read, per freshness boundary.
+    It never changes what is verified."""
+    from ..diagnostics import timing
+
     result = {}
     for path in dict.fromkeys(Path(member) for member in paths):
         before = _safe_stat(path)
@@ -39,12 +45,14 @@ def capture_source_fingerprints(
         with path.open("rb") as source:
             if _identity(os.fstat(source.fileno())) != _identity(before):
                 raise OSError("SOURCE_CHANGED_DURING_ANALYSIS")
+            read_bytes = 0
             while True:
                 if should_cancel is not None and should_cancel():
                     raise FingerprintCancelled()
                 block = source.read(1024 * 1024)
                 if not block:
                     break
+                read_bytes += len(block)
                 digest.update(block)
             after = os.fstat(source.fileno())
         if _identity(before) != _identity(after) or (
@@ -56,6 +64,8 @@ def capture_source_fingerprints(
             "mtime_ns": before.st_mtime_ns,
             "sha256": digest.hexdigest(),
         }
+        timing.perf_count("hash_calls", purpose=purpose)
+        timing.perf_count("logical_bytes", read_bytes, purpose=purpose)
     return result
 
 

@@ -84,14 +84,14 @@ class SourceFamilyScope:
         return True
 
 
-def source_matches_saved(record, *, should_cancel=None) -> bool:
+def source_matches_saved(record, *, should_cancel=None, purpose="verify") -> bool:
     """Verify the saved SHA-256 and metadata for every recorded physical member."""
     paths = (record.asset.path, *record.asset.companions)
     saved = record.source_fingerprints
     if not saved or set(saved) != {str(path) for path in paths}:
         return False
     try:
-        current = capture_source_fingerprints(paths, should_cancel=should_cancel)
+        current = capture_source_fingerprints(paths, should_cancel=should_cancel, purpose=purpose)
     except OSError:
         # Missing, replaced or reparse source paths need new analysis.
         return False

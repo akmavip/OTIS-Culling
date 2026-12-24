@@ -119,7 +119,7 @@ def scan_events(scanner, roots, options, should_cancel, progress_clock=None, *, 
         worker.join()
 
 
-def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None,
+def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None,
                    resume_cached=False, force_cold=False, should_cancel=lambda: False, on_found=None,
                    on_photo=None, on_progress=None, on_live_groups=None, on_manifest=None,
                    scanner=None, on_group_progress=None, on_sample=None, on_phase=None,
@@ -224,6 +224,7 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                 from time import perf_counter
                 coord_start=perf_counter()
             if checkpoint_store is not None and row != prior:
+                timing.perf_count("db_writes", kind="checkpoint_put")
                 if fields:
                     timing.measure_call("ASSET_CHECKPOINT_PUT",checkpoint_store.put,row)
                 else:
@@ -380,3 +381,27 @@ def analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=None
                         elapsed_ms=round((perf_counter() - started) * 1000, 1))
         events.close()
     return []
+
+
+def analyze_stream(roots, settings, **kwargs):
+    """Public entry: PR-00 perf counters wrap the run, summary at close.
+
+    Counters are aggregate-only (no paths); with no timing log configured
+    the summary marks are no-ops and behavior is unchanged.
+    """
+    from ..diagnostics import timing
+
+    if timing.current_perf_counters() is not None:
+        return _analyze_stream(roots, settings, **kwargs)
+    with timing.perf_run() as counters:
+        try:
+            return _analyze_stream(roots, settings, **kwargs)
+        finally:
+            snapshot = counters.snapshot()
+            purposes = sorted({k.split("purpose=")[-1] for k in snapshot
+                               if k.startswith("hash_calls|")})
+            for purpose in purposes:
+                timing.mark("PERF_SOURCE_READ", purpose=purpose,
+                            hash_calls=snapshot.get(f"hash_calls|purpose={purpose}", 0),
+                            logical_bytes=snapshot.get(f"logical_bytes|purpose={purpose}", 0))
+            timing.mark("PERF_COUNTERS", counters=snapshot)

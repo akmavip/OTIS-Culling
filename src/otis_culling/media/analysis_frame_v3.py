@@ -59,7 +59,7 @@ class FrameLease:
                 with Image.open(path) as im:
                     if im.format!="JPEG" or im.width*im.height>80_000_000:
                         return None
-            before=capture_source_fingerprints((path,),self.cancel).get(str(path))
+            before=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_before").get(str(path))
             if before!=self.fingerprint:
                 return None
             if self.raw:
@@ -68,7 +68,7 @@ class FrameLease:
                 full=self.loader(path,max_side=0)
             if full is None:
                 return None
-            after=capture_source_fingerprints((path,),self.cancel).get(str(path))
+            after=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_after").get(str(path))
             if before!=after:
                 return None
             full.setflags(write=False)

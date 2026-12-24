@@ -27,7 +27,9 @@ class CacheProbe:
         if self.cancel():
             return None
         try:
-            return self.hash_fn((asset.path, *asset.companions), should_cancel=self.cancel)
+            return self.hash_fn((asset.path, *asset.companions), should_cancel=self.cancel,
+                                purpose="probe") if self.hash_fn is capture_source_fingerprints else \
+                self.hash_fn((asset.path, *asset.companions), should_cancel=self.cancel)
         except (FingerprintCancelled, OSError, ValueError):
             # Unreadable now: the lane measures it and reports the real error.
             return None
