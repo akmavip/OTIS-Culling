@@ -576,11 +576,17 @@ def select_pose(c, members, groups, fixed_ids, ranked, pose_cap, moment_scope):
     for row in (ranked(own) if own else []):
         gi = index[id(row)]
         pool = series_kept if moment_scope == "series" else by_group[gi]
-        moment = next((k for k in pool if same_moment(c, k, row)
-                       and not protects_action(k, row)), None)
+        def compatible(k):
+            if getattr(c, "protect_framing", False) and (framing_conflict(k, row)
+                    or headcount(k) != headcount(row) or c.different_person(k, row)
+                    or c.different_person(row, k)):
+                return False
+            return not protects_action(k, row)
+
+        moment = next((k for k in pool if same_moment(c, k, row) and compatible(k)), None)
         if moment is not None:
             yield row, "reserve", "MOMENT", moment, gi
-        elif len(by_group[gi]) >= pose_cap and not protects_action(by_group[gi][0], row):
+        elif len(by_group[gi]) >= pose_cap and compatible(by_group[gi][0]):
             yield row, "reserve", "POSE", by_group[gi][0], gi
         else:
             by_group[gi].append(row)
@@ -626,4 +632,44 @@ def representative_check(c, kept, fixed_ids, group_of, ranked):
         if replacement is not None:
             alive[id(replacement)] = replacement
         out.append((lose, replacement, win))
+    return out
+
+
+def framing_conflict(a, b):
+    (oa, fa), (ob, fb) = frame(a), frame(b)
+    return bool((oa and ob and oa != ob) or (fa and fb and max(fa, fb) / min(fa, fb) >= POSE_ZOOM))
+
+
+def verified_representatives(c, kept, fixed_ids, ranked, dependents, should_cancel):
+    """Version 9: rank once, retain only live winners, check every nearby file.
+
+    A winner is never demoted later. Do not automatically fill the vacancy
+    from the same pose. Existing reserves must also match the new winner.
+    """
+    from .lean_retrieval_v10 import check
+    from .variants import compare_variants
+    from ..diagnostics import timing
+
+    def direct(a, b):
+        if (not near_identical(c, a, b) or framing_conflict(a, b)
+                or headcount(a) != headcount(b) or c.different_person(a, b)
+                or c.different_person(b, a)):
+            return False
+        timing.perf_count("representative_verifications")
+        return compare_variants(a, b).state == "CONFIRMED"
+
+    winners = {c.position[id(r)]: r for r in kept if id(r) in fixed_ids}
+    free = [r for r in kept if id(r) not in fixed_ids]
+    out = []
+    for row in (ranked(free) if free else []):
+        check(should_cancel)
+        pos = c.position[id(row)]
+        nearby = [winners[i] for i in range(pos - REP_FILES, pos + REP_FILES + 1)
+                  if i in winners]
+        for win in sorted(nearby, key=lambda r: abs(pos - c.position[id(r)])):
+            if direct(win, row) and all(direct(win, dep) for dep in dependents.get(row.asset.asset_id, ())):
+                out.append((row, None, win))
+                break
+        else:
+            winners[pos] = row
     return out

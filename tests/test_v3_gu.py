@@ -49,3 +49,22 @@ def test_range_can_trim_only_directly_confirmed_secondary_views(monkeypatch):
     delta = kb._soft_range(rows, 10, cues, list, mark, lambda: False)
     assert delta["range_removed"] == 1
     assert rows[-1].quality_evidence[kb.KEY6]["anchor_id"] == rows[0].asset.asset_id
+
+
+def test_editor_soft_range_and_fit_are_exclusive(qtbot, tmp_path):
+    from otis_culling.app import MainWindow
+    from otis_culling.desktop.profile_editor import ProfileEditor
+    win = MainWindow(tmp_path, workflow_version=3)
+    qtbot.addWidget(win)
+    editor = ProfileEditor(win.profiles, 1)
+    qtbot.addWidget(editor)
+    assert editor.soft_range.isChecked()
+    assert editor.draft()["keep_budget"] == V9
+    editor.soft_range.setChecked(False)
+    assert editor.draft()["keep_budget"]["fit_mode"] == "content"
+    editor.fit_mode.setCurrentIndex(editor.fit_mode.findData("count"))
+    editor.fit_absolute.setChecked(True)
+    editor.soft_range.setChecked(True)
+    assert editor.draft()["keep_budget"] == V9
+    editor.keep_budget_enabled.setChecked(False)
+    assert not editor.soft_range.isEnabled()

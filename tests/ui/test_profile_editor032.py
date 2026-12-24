@@ -27,8 +27,11 @@ def test_named_profile_and_mode_source_selection(qtbot, tmp_path):
     key = controller.store.save(draft, "Chân dung")
     controller.refresh()
     controller.profile_box.setCurrentIndex(controller.profile_box.findData(key))
-    controller.mode_box.setCurrentIndex(controller.mode_box.findData("automatic"))
-    assert controller.snapshot()["rules"]["EYES_CLOSED"]["action"] == "reject"
+    # v11.19 retired automatic from the picker but retained archived snapshots.
+    assert controller.mode_box.findData("automatic") == -1
+    assert controller.store.snapshot(key, "automatic")["rules"]["EYES_CLOSED"]["action"] == "reject"
+    controller.mode_box.setCurrentIndex(controller.mode_box.findData("cautious"))
+    assert controller.snapshot()["mode"] == "cautious"
     assert controller.snapshot()["params"]["duplicate_sensitivity"] == 20
     assert controller.store.default() == (FACTORY, "less_review")
 
@@ -58,7 +61,8 @@ def test_preview_cancel_and_explicit_apply(qtbot, tmp_path, monkeypatch):
     editor = ProfileEditor(win.profiles, 0)
     qtbot.addWidget(editor)
     editor.inputs["duplicate_sensitivity"].setValue(20)
-    def verified(settings):
+    def verified(settings, *, require_current_evidence):
+        assert require_current_evidence
         new = deepcopy(record)
         new.quality_evidence["policy_result"] = {
             "action":"reject", "winning":"EYES_CLOSED", "rules":[], "needs_reanalysis":[],

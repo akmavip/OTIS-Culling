@@ -723,6 +723,7 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
     faces, face_stats = ks.collect_faces(pool, connection, should_cancel)
     series_start = perf_counter()
     cues = ks.Cues(records, looks, faces)
+    cues.protect_framing = options["version"] == 9
     encoder = ks.SubjectEncoder(pixels, should_cancel)
     ranked = lambda rows: _ranked(rows, settings, rank)
     series = ks.build_series(cues, pool, should_cancel)
@@ -747,8 +748,18 @@ def _apply_v6(records, settings, options, touched, should_cancel, rank, identity
             else:
                 kept_rows.append(row)
     rep_start = perf_counter()
-    swaps = ks.representative_check(cues, kept_rows, fixed_ids, lambda r: group_of[id(r)][0], ranked)
+    dependents = {}
+    if options["version"] == 9:
+        for row in candidates:
+            anchor = row.quality_evidence[KEY6].get("anchor_id")
+            if anchor:
+                dependents.setdefault(anchor, []).append(row)
+        swaps = ks.verified_representatives(cues, kept_rows, fixed_ids, ranked, dependents, should_cancel)
+    else:
+        swaps = ks.representative_check(cues, kept_rows, fixed_ids, lambda r: group_of[id(r)][0], ranked)
     for lose, replacement, win in swaps:
+        for row in dependents.get(_id(lose), ()):
+            row.quality_evidence[KEY6].update(anchor_id=_id(win), anchor_name=win.asset.path.name)
         _, sid, pid = group_of[id(lose)]
         lose.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE", win, sid, pid)
         if replacement is not None:
@@ -808,7 +819,7 @@ def _soft_range(candidates, total, cues, ranked, mark, should_cancel):
     """Only change optional views. A quota alone is never evidence of redundancy."""
     from . import keep_series as ks
     from .lean_retrieval_v10 import check
-    from .variants import compare_variants
+    from .variants import compare_variants, protects_action
     from collections import defaultdict
 
     def marker(row):
@@ -843,7 +854,8 @@ def _soft_range(candidates, total, cues, ranked, mark, should_cancel):
                     continue
                 for win in order[:i]:
                     if (ks.headcount(row) != ks.headcount(win) or not ks.same_series(cues, win, row)
-                            or cues.different_person(row, win)
+                            or cues.different_person(row, win) or cues.different_person(win, row)
+                            or ks.framing_conflict(row, win) or protects_action(row, win)
                             or compare_variants(win, row).state != "CONFIRMED"):
                         continue
                     row.quality_evidence[KEY6] = mark("reserve", "SIMILAR", "REPRESENTATIVE",

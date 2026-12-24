@@ -725,7 +725,8 @@ class ProfileEditor(QDialog):
             budget.get("version"), self.budget_tooltip_v3))
         if budget_scope:
             self.shoot_reference.setText(
-                "Đặt ở \"Số ảnh Đạt\" bên dưới (Theo nội dung hoặc Fit đúng mục tiêu)" if fit else
+                "Chọn mục tiêu 25–30% hoặc tắt để lọc theo nội dung." if budget.get("version") == 9 else
+                "Đặt ở Số ảnh Đạt bên dưới (Theo nội dung hoặc Fit đúng mục tiêu)" if fit else
                 "Áp dụng bằng Ngân sách giữ ảnh bên dưới (25–30% chỉ cảnh báo; ảnh trùng vào Dự phòng)" if warn else
                 "Áp dụng bằng Ngân sách giữ ảnh bên dưới (trần thật, ảnh dư vào Dự phòng)")
         for key, w in self.inputs.items():
