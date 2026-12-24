@@ -46,7 +46,7 @@ def test_act059_hover_pending_is_explicit_keep_but_not_scored(qtbot,tmp_path):
     assert rec.decision.is_kept
     assert rec.status=="PENDING"
     assert window.keep_btn.text()=="Đạt 0"
-    assert window.rej_btn.text()=="Lỗi 0"
+    assert window.rej_btn.text()=="Bỏ 0"
     assert source.read_bytes()==before
     window.close()
 
@@ -65,6 +65,6 @@ def test_act064_pending_right_click_reject_uses_real_qmenu(qtbot,monkeypatch,tmp
     assert rec.decision.override is False
     assert rec.status=="PENDING"
     assert window.keep_btn.text()=="Đạt 0"
-    assert window.rej_btn.text()=="Lỗi 0"
+    assert window.rej_btn.text()=="Bỏ 0"
     assert source.read_bytes()==before
     window.close()

@@ -26,7 +26,7 @@ def test_dynamic_count_buttons_update_accessible_name_and_union(qtbot,tmp_path):
     window._refresh_counters()
     for control, expected in (
         (window.all_btn,"Tất cả 3"),
-        (window.rej_btn,"Lỗi 1"),
+        (window.rej_btn,"Bỏ 1"),
         (window.keep_btn,"Đạt 1"),
     ):
         assert control.text()==expected

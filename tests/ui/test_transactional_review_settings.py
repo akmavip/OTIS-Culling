@@ -68,7 +68,7 @@ def test_review_button_catalog_failure_rolls_back_every_selected_photo(qtbot, tm
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     stored = w.session_catalog.load_run(run)
     assert all(r.decision.override is keep and r.decision.revision == 1 for r in stored)
-    assert (w.keep_btn.text(), w.rej_btn.text()) == (("Đạt 2", "Lỗi 0") if keep else ("Đạt 0", "Lỗi 2"))
+    assert (w.keep_btn.text(), w.rej_btn.text()) == (("Đạt 2", "Bỏ 0") if keep else ("Đạt 0", "Bỏ 2"))
     assert len({r[0] for r in w.review_history.connection.execute(
         "SELECT batch_id FROM ui_review_history")}) == 1
     assert [r.asset.path.read_bytes() for r in stored] == [b"original a", b"original b"]
@@ -275,7 +275,7 @@ def test_unreadable_photo_counts_match_current_view_and_run_history(qtbot, tmp_p
         root, None, source_mode="JPG_PLUS_RAW", records=[record],
     )
     assert (window.keep_btn.text(), window.rej_btn.text()) == (
-        f"Đạt {entry.kept}", f"Lỗi {entry.rejected}",
+        f"Đạt {entry.kept}", f"Bỏ {entry.rejected}",
     )
     assert entry.kept == 0
 

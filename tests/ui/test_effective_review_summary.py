@@ -27,14 +27,17 @@ def _review(qtbot, tmp_path, *, duplicates):
 
 
 def _check_counts(window, rejected, kept):
-    assert window.rej_btn.text() == f"Lỗi {rejected}"
+    assert window.rej_btn.text() == f"Bỏ {rejected}"
     assert window.keep_btn.text() == f"Đạt {kept}"
-    assert f"Lỗi {rejected} · Đạt {kept}" in window.status_label.text()
+    assert f"Bỏ {rejected} · Đạt {kept}" in window.status_label.text()
 
 
 def test_completed_summary_tracks_single_batch_undo_and_redo(qtbot, tmp_path):
     window = _review(qtbot, tmp_path, duplicates=False)
     _check_counts(window, 0, 3)
+    window.activateWindow()
+    window.grid.setFocus()
+    qtbot.waitUntil(lambda: window.isActiveWindow() and window.grid.hasFocus())
     window.grid.setCurrentIndex(window.model.index(0))
     qtbot.keyClick(window.grid, Qt.Key.Key_Space)
     _check_counts(window, 1, 2)

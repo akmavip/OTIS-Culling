@@ -104,8 +104,8 @@ def test_act061_grouped_card_top_left_circle_only_toggles_selection(qtbot, tmp_p
     assert record.decision == before
 
 
-@pytest.mark.parametrize("keep,counts", ((True, ("Tất cả 1", "Lỗi 0", "Đạt 1")),
-                                        (False, ("Tất cả 1", "Lỗi 1", "Đạt 0"))))
+@pytest.mark.parametrize("keep,counts", ((True, ("Tất cả 1", "Bỏ 0", "Đạt 1")),
+                                        (False, ("Tất cả 1", "Bỏ 1", "Đạt 0"))))
 def test_act061_selection_keeps_image_decision_and_counters_unchanged(qtbot, tmp_path, keep, counts):
     window = MainWindow(data_dir=tmp_path / "store")
     qtbot.addWidget(window)

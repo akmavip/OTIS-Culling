@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from weakref import WeakSet
 
-from PySide6.QtCore import QObject, QThread, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QThread, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QLabel, QLineEdit,
@@ -76,7 +76,7 @@ class SourceFolders(QObject):
         # v11.18 PD-01: Enter or double-click selects; no separate confirm button.
         self.results.itemDoubleClicked.connect(self.select)
         self.search.textChanged.connect(self.render)
-        self.fs.directoryLoaded.connect(self._directory_loaded)
+        self._directory_connection = self.fs.directoryLoaded.connect(self._directory_loaded)
         self.render()
 
     def active_source(self):
@@ -95,7 +95,17 @@ class SourceFolders(QObject):
                 self.tree.scrollTo(current)
         self.render()
 
+    def shutdown(self):
+        """Stop filesystem notifications before the sidebar widgets are destroyed."""
+        if self._directory_connection is not None:
+            QObject.disconnect(self._directory_connection)
+            self._directory_connection = None
+
+    @Slot(str)
     def _directory_loaded(self, _path):
+        # Disconnect does not remove events already queued by the file model.
+        if self._directory_connection is None or self.window._close_pending:
+            return
         if self.search.text().strip():
             self.render()
 
@@ -183,6 +193,9 @@ class GalleryActions(QObject):
             self.menu.addSeparator()
             add("fresh", "Phân tích mới · Không dùng cache/lựa chọn cũ", self.analyze_fresh,
                 name="fresh-analysis")
+        else:
+            # Legacy windows do not have the workflow 3 profile editor.
+            add("settings", "Cài đặt lọc…", window.open_settings)
         add("source", "Mở thư mục đang lọc", self.open_source)
         self.menu.addSeparator()
         add("errors", "Kiểm tra lỗi…", lambda: window.open_errors())

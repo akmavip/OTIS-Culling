@@ -35,7 +35,7 @@ def _visible(model):
 def test_eye_results_chip_unifies_evidence_and_respects_review_outcomes(review):
     chip = review.issue_buttons['EYES_CLOSED']
     assert chip.text() == chip.accessibleName() == 'Mắt 3'
-    assert review.rej_btn.text() == 'Lỗi 3'
+    assert review.rej_btn.text() == 'Bỏ 3'
     assert review.keep_btn.text() == 'Đạt 1'
     review.rej_btn.click()
     chip.click()

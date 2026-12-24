@@ -64,17 +64,23 @@ def test_photo_model_upsert_keeps_one_asset_and_live_filters(tmp_path):
 def test_window_preview_is_pending_until_live_scored(qtbot, tmp_path):
     window = MainWindow(data_dir=tmp_path / "store")
     qtbot.addWidget(window)
+    # Drive both worker signals and the stats clock, without sleeping five seconds.
+    now = [100.]
+    window._live_clock = lambda: now[0]
+    window._reset_live_render()
     pending = _record(tmp_path, "a.jpg", status="PENDING")
     window._preview_photo(pending)
     assert window.model.rowCount() == 1
     assert window.keep_btn.text() == "Đạt 0"
-    assert window.rej_btn.text() == "Lỗi 0"
+    assert window.rej_btn.text() == "Bỏ 0"
     scored = _record(tmp_path, "a.jpg", status="OK", keep=False)
+    window._analysis_sample((scored.asset.asset_id, 0., .5, "VALID", "INFERENCE"))
     window._analysis_live_photo(scored)
     assert len(window.model.analyses) == 1
-    # Counters coalesce live worker events on a 50 ms Qt timer.
-    qtbot.waitUntil(lambda: window.rej_btn.text() == "Lỗi 1", timeout=1000)
+    now[0] += window._progress_cadence.intervals[1]
+    window._arm_live_render()
+    qtbot.waitUntil(lambda: window.rej_btn.text() == "Bỏ 1", timeout=1000)
     assert window.keep_btn.text() == "Đạt 0"
-    assert window.rej_btn.text() == "Lỗi 1"
+    assert window.rej_btn.accessibleName() == "Bỏ 1"
     assert window.live_analyzed_count == 1
     assert window.analysis_finished is False

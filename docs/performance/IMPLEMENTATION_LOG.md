@@ -269,3 +269,13 @@ every old run in all scenarios; decision parity 0 diffs throughout.
 185 mục trùng cặp loại lỗi và tên test giữa hai lượt rộng. Trong 5 mục chỉ có ở lượt V3, 4 assertion về mặc định v8 đã cập nhật cho v9, vẫn giữ kiểm tra di trú và lưu bản cũ. Mục còn lại là lỗi Qt khi dọn test_act038_failed_settings_save_keeps_draft_open_for_retry, thiếu slot SourceFolders::_directory_loaded(QString). Test này đã failed trên cả hai bản. Chưa kết luận nguyên nhân teardown. Khác biệt đường dẫn checkout và thời gian chạy có thể ảnh hưởng kết quả. Không suy ra tất cả lỗi đã tồn tại hay nhánh sẵn sàng phát hành.
 
 **Chưa nghiệm thu 2 ảnh/s.** Không có bộ model đầy đủ hoặc album RAW có nhãn ở checkout. Chờ trace và nhãn owner theo plan. Báo tách thời gian và số ảnh dư, khách hoặc cử chỉ bị mất, lỗi lọt, tỷ lệ Duyệt và ID ảnh Dự phòng thiếu đại diện. Không bật thay đổi GPU hoặc cắt model dựa vào thử nghiệm mô phỏng.
+
+### 24/12/2026 · Sửa lỗi khi đóng cửa sổ và kiểm tra bộ đếm sau V3
+
+Mốc trước sửa là 9dc2c18. Owner yêu cầu sửa và kiểm tra lại các lỗi gặp trong lượt V3. Chỉ kiểm tra tập hồi quy liên quan trên Windows, Qt offscreen, không build hoặc chạy album khách hàng.
+
+- Đã tái hiện lỗi thiếu slot `SourceFolders::_directory_loaded(QString)` khi dọn cửa sổ. Trong test mới, hai lần thông báo sau khi đóng vẫn yêu cầu vẽ lại. Đăng ký slot Qt kiểu chuỗi, ngắt đúng kết nối khi đóng, bỏ qua tín hiệu đã xếp hàng và cho phép gọi shutdown nhiều lần. Kiểm tra cả workflow 2 và 3.
+- Khôi phục lệnh cài đặt cho workflow 2. Workflow 3 tiếp tục dùng menu Gu. Trước sửa, test ACT-038 và ACT-039 gặp KeyError trước khi kiểm tra được giao dịch.
+- Kiểm tra bộ đếm theo nhãn Bỏ hiện có từ v11.18. Test tiến độ gửi cả mẫu tính tốc độ và ảnh đã chấm, dùng đồng hồ giả cho nhịp cập nhật thống kê. Các test liên quan dùng đúng focus phím, tệp tạm và thư mục nguồn hợp lệ. Không đổi nhịp production, số lượng kỳ vọng, thuật toán lọc hoặc ngưỡng AI.
+- Kết quả sau sửa gồm 281/281 ca hồi quy V3 và 36/36 ca Qt liên quan. Chạy lặp trong 5 tiến trình riêng, mỗi lượt đủ 8/8 ca. Tập lặp là `tests/ui/test_source_folder_lifecycle.py`, ACT-038 lưu thất bại rồi thử lại, ACT-039 Escape trong `tests/ui/test_transactional_review_settings.py` và `tests/test_streaming.py::test_window_preview_is_pending_until_live_scored`.
+- Chưa chạy lại toàn bộ pytest. Kết quả không xác nhận những lỗi ngoài phạm vi này đã hết. Khi có EXE candidate, kiểm tra tìm thư mục rồi đóng ngay lúc thư mục đang tải, mở lại ứng dụng, thử đổi Gu, kiểm tra bộ đếm Đạt/Bỏ/Dự phòng khi chấm và khi lưu xong.

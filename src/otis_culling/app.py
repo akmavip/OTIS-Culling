@@ -3731,6 +3731,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._close_pending = True
+        self.otis_actions.folders.shutdown()
         self._shell_state.shutdown()
         self.otis_actions.gate_timer.stop()
         self.otis_actions.model_update.stop()
