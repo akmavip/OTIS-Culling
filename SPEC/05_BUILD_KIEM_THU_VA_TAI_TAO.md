@@ -112,6 +112,8 @@ $env:PYTHONPATH = (Join-Path $PWD 'src')
 
 ## 7. Kiểm thử
 
+Kiểm thử hiệu năng theo contract (PR-00→PR-04) nằm ở `tests/test_perf_*_logic.py`: fake scanner/lane, đếm hash/decode/dispatch, admission cap, parity serial-vs-continuous theo từng asset. Đây là test cơ học trên fixture giả lập, không phải benchmark album thật và không thay thế nghiệm thu GUI/hiệu năng của owner.
+
 ### 7.1 Lệnh test lịch sử — không phải quy trình mặc định
 
 Các lệnh toàn bộ pytest/Qt dưới đây là tham chiếu lịch sử. Không chạy tự động khi thực hiện plan mới. Chỉ khi owner phê duyệt QA mở rộng cụ thể; mặc định kiểm tra AST/diff và exact non-Qt selector theo manifest. Owner tự nghiệm thu GUI, hiệu năng và album. Entry point `tools/verify_v3_windows_release.py` yêu cầu `--legacy-full-qa` và phê duyệt riêng.

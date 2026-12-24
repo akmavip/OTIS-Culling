@@ -7,6 +7,7 @@ would replace.
 """
 import threading
 import time
+from contextvars import copy_context
 from types import SimpleNamespace
 
 import pytest
@@ -104,7 +105,7 @@ class _FakePool:
                 self._results[seq] = Result(row, [], delay, 4242)
                 self.ready_at[asset.asset_id] = time.monotonic()
 
-        threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=copy_context().run, args=(work,), daemon=True).start()
         return seq
 
     def poll(self, seq, timeout=0.0):

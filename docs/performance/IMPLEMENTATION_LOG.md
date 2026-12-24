@@ -185,3 +185,21 @@ Status: DONE on VM branch (pending owner review).
   core + rgb parity + v9 r3 = 24 passed with it; v11 raw + engine
   9 passed. `tests/test_full_preview_logic.py` NOT RUN (Qt import,
   no PySide6 on VM).
+
+## Synthetic performance contracts + parity (final VM gate)
+
+- `tests/test_perf_synthetic_logic.py`: serial reference vs continuous
+  pool over the same 17-image source produce identical business state
+  per asset (`diff_snapshots == []`; timing keys `*_ms` excluded);
+  24 fake 50ms tasks on 3 lanes finish in <60% of the serial floor;
+  counter witness shows admitted/committed and hash purposes.
+  This is TDD mechanics on fixtures, not an album benchmark.
+- SPEC/03 §5.1 and SPEC/05 §7 updated for the new execution behavior.
+- Full manifest run on VM: **106 passed, 1 deselected** (Qt selector,
+  no PySide6 on VM). AST compile of all changed sources OK.
+- NOT RUN, by plan: full pytest, Qt/UI, real-album benchmark, Windows
+  build/EXE, GPU (PR-07). Owner GUI + real-run QA still required before
+  any of this is production-ready; semaphore spawn pickling and
+  RAW-heavy JPG+RAW albums are the named watch items.
+- Rollback per PR: revert the single PR commit; PR-01 also has the
+  `CONTINUOUS_POOL_ENABLED=False` runtime flag.

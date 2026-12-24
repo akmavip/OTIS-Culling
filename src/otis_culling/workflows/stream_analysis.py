@@ -388,6 +388,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 if not pool.disabled and _to_pool(asset, records, misses):
                     seq = pool.submit(asset)
                     submitted += 1
+                    timing.perf_count("admitted")
                     inflight += 1
                     max_inflight = max(max_inflight, inflight)
                 else:
@@ -466,6 +467,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 else:
                     seqs.append(pool.submit(asset))
                     submitted += 1
+                    timing.perf_count("admitted")
                     max_inflight = max(max_inflight, len(chunk))
             for asset, seq in zip(chunk, seqs):
                 scored = None

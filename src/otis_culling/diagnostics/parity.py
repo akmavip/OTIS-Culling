@@ -20,7 +20,7 @@ VOLATILE_KEYS = frozenset({
 def _normalize(value):
     if isinstance(value, dict):
         return {str(k): _normalize(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
-                if str(k) not in VOLATILE_KEYS}
+                if str(k) not in VOLATILE_KEYS and not str(k).endswith("_ms")}
     if isinstance(value, (list, tuple)):
         return [_normalize(v) for v in value]
     if isinstance(value, (set, frozenset)):
