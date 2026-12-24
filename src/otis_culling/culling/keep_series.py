@@ -568,6 +568,7 @@ def pose_groups(c, members, encoder, keep_orientations, decor_layout=False):
 
 def select_pose(c, members, groups, fixed_ids, ranked, pose_cap, moment_scope):
     """PD-05: yield (row, role, cause, anchor, pose_index) for the free members of one series."""
+    from .variants import protects_action
     index = {id(r): gi for gi, g in enumerate(groups) for r in g}
     by_group = {gi: [r for r in g if id(r) in fixed_ids] for gi, g in enumerate(groups)}
     series_kept = [r for r in members if id(r) in fixed_ids]
@@ -575,10 +576,11 @@ def select_pose(c, members, groups, fixed_ids, ranked, pose_cap, moment_scope):
     for row in (ranked(own) if own else []):
         gi = index[id(row)]
         pool = series_kept if moment_scope == "series" else by_group[gi]
-        moment = next((k for k in pool if same_moment(c, k, row)), None)
+        moment = next((k for k in pool if same_moment(c, k, row)
+                       and not protects_action(k, row)), None)
         if moment is not None:
             yield row, "reserve", "MOMENT", moment, gi
-        elif len(by_group[gi]) >= pose_cap:
+        elif len(by_group[gi]) >= pose_cap and not protects_action(by_group[gi][0], row):
             yield row, "reserve", "POSE", by_group[gi][0], gi
         else:
             by_group[gi].append(row)
@@ -592,7 +594,10 @@ def near_identical(c, a, b):
     if dn > REP_FILES or (ta is not None and tb is not None and abs(tb - ta) > REP_SECONDS):
         return False
     h, d = c.phash(a, b), c.dino(a, b)
-    return (h is not None and h <= REP_PHASH) or (d is not None and d >= REP_DINO)
+    if not ((h is not None and h <= REP_PHASH) or (d is not None and d >= REP_DINO)):
+        return False
+    from .variants import protects_action
+    return not protects_action(a, b)
 
 
 def representative_check(c, kept, fixed_ids, group_of, ranked):

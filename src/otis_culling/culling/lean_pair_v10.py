@@ -390,8 +390,15 @@ class LeanPairEvidence:
             mapped=_mapped_box(box,src,dst,mat)
             if mapped[0]+mapped[2]<=0 or mapped[1]+mapped[3]<=0 or mapped[0]>=1 or mapped[1]>=1:
                 return result("SOURCE_SUBJECT_CROP","PROTECTED_DISTINCT")
+            p,q=_linked(a,x),_linked(b,y)
+            if len(p) == len(q) == 1 and ("hand_state" in p[0] or "hand_state" in q[0]):
+                from .variants import action_conflict
+                conflict = action_conflict(p[0], q[0])
+                if conflict:
+                    return result("ACTION_UNMEASURED" if conflict.endswith("unresolved")
+                                  else "POSSIBLE_RITUAL_ACTION", "PROTECTED_DISTINCT",
+                                  measurements={"region": conflict, "face_id": x})
             if not posed:
-                p,q=_linked(a,x),_linked(b,y)
                 if len(p)!=1 or len(q)!=1:return result("ACTION_UNMEASURED")
                 changes=[_vector_distance(p[0].get("pose",{}).get(j),q[0].get("pose",{}).get(j))
                          for j in ("11","12","13","14","15","16","23","24")]

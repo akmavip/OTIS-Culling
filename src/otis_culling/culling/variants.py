@@ -63,6 +63,48 @@ def _identity(record, person):
     return f.get('scene_person_id') if f.get('match_confidence') == 'HIGH' else None
 
 
+def action_conflict(p, q):
+    """A veto on replacement, not proof of the name of a gesture."""
+    for side, elbow, wrist in (("left", "13", "15"), ("right", "14", "16")):
+        states = [body.get("hand_state", {}).get(side) for body in (p, q)]
+        if "ambiguous" in states or ("measured" in states and states[0] != states[1]):
+            return side + "_unresolved"
+        hands = [body.get("hands", {}).get(side, {}).get("shape") for body in (p, q)]
+        delta = _vector_distance(*hands)
+        if delta is not None and delta > .34:
+            return side + "_hand"
+        arm = [_vector_distance(p.get("pose", {}).get(j), q.get("pose", {}).get(j))
+               for j in (elbow, wrist)]
+        if all(d is not None and d > .60 for d in arm):
+            return side + "_arm"
+    return None
+
+
+def protects_action(a, b):
+    """Compare only positively associated people, independently of detector order."""
+    groups = []
+    for row in (a, b):
+        people = row.quality_evidence.get("variant_observation", {}).get("people", ())
+        group = {}
+        for body in people:
+            if "hand_state" not in body:
+                continue
+            face = _face(row, body)
+            if face.get("significance") in {"BACKGROUND", "PICTURED"}:
+                continue
+            identity = _identity(row, body)
+            if identity is None or identity in group:
+                if body.get("hands") or "ambiguous" in body["hand_state"].values():
+                    return True
+                continue
+            group[identity] = body
+        groups.append(group)
+    left, right = groups
+    if left.keys() != right.keys():
+        return True
+    return any(action_conflict(left[key], right[key]) for key in left)
+
+
 def _compare_people(a, b, people_a, people_b):
     if len(people_a) != len(people_b):
         return PairFinding('REVIEW', 'Số người dò được khác nhau. Kiểm tra người bị che hoặc vừa vào cảnh.', 'body')

@@ -152,7 +152,8 @@ def _signals(left, right):
     channels = {"body": body}
     for side in ("left", "right"):
         a, b = body_a.get("hands", {}).get(side), body_b.get("hands", {}).get(side)
-        if a or b:
+        ambiguous = any(person.get("hand_state", {}).get(side) == "ambiguous" for person in (body_a, body_b))
+        if a or b or ambiguous:
             channels[side + "_hand"] = {"hand":_vector_distance(a.get("shape"), b.get("shape")) if a and b else None}
     face = {}
     different_eyes = {face_a.get("eye_status"), face_b.get("eye_status")} == {"OPEN", "CLOSED"}

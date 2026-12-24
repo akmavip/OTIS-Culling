@@ -519,6 +519,12 @@ def _body_change(a, b, style, *, bodies=None):
                                basis="body_unverified")
     scale = {"strict":.78, "balanced":1., "compact":1.18}[style]
     for (p, required_p, _), (q, required_q, _) in pairs:
+        from .variants import action_conflict
+        if "hand_state" in p or "hand_state" in q:
+            conflict = action_conflict(p, q)
+            if conflict and conflict.endswith("unresolved"):
+                return PairFinding("REVIEW", "Chưa xác định được cử chỉ hoặc chủ bàn tay.", "body",
+                                   basis="body_unverified")
         for side, label in (("left","trái"), ("right","phải")):
             hands = [x.get("hands", {}).get(side, {}).get("shape") for x in (p,q)]
             delta = _vector_distance(*hands)
