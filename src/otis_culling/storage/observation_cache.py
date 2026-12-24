@@ -60,6 +60,7 @@ def production_measurement_signature(health, *, face_identity, blink_identity, r
         "provider": providers,
         "models": models,
         "preprocess": {
+            "hand": "preview-only-v1",
             "face": face_identity.split(":", 1)[1], "blink": blink_identity[1],
             "engine": "v5-upright-rgb1600-face-pose-roi-v1", "body_mask": BODY_MASK_VERSION,
             "opencv": cv2.__version__, "numpy": numpy.__version__, "pillow": PIL.__version__,

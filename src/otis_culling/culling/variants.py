@@ -89,6 +89,9 @@ def _compare_people(a, b, people_a, people_b):
         for side, name in [('left','tay trái'), ('right','tay phải')]:
             hand_p = p.get('hands', {}).get(side, {})
             hand_q = q.get('hands', {}).get(side, {})
+            if not hand_p and not hand_q and all(
+                    person.get("hand_state", {}).get(side) == "outside" for person in (p, q)):
+                continue
             checks.append((_vector_distance(hand_p.get('shape'), hand_q.get('shape')), .15, .34,
                            side + '_hand', f'hình ngón {name} thay đổi.'))
         f, g = _face(a, p), _face(b, q)

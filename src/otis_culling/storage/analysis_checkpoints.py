@@ -97,6 +97,7 @@ class AnalysisCheckpointStore:
             from ..models.body_edge_mask import VERSION as BODY_EDGE_MASK_VERSION
             from ..models.variant_landmarks import model_identity
             context["variant_model"] = model_identity()
+            context["hand_preprocess"] = "preview-only-v1"
             context["body_edge_mask_version"] = BODY_EDGE_MASK_VERSION
             from ..models.face_parsing import model_fingerprint, model_path
             from ..models.installed import file_identity

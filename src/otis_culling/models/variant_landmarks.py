@@ -196,26 +196,34 @@ class VariantAnalyzer:
             incomplete = None in people or len(people) >= 12
             people = [p for p in people if p is not None]
             wrists = [xy for p in people for xy in p['wrists'].values()]
-            full = None
-            high_attempted = False
             for p in people:
-                for side,xy in p['wrists'].items():
-                    ratio = p['shoulder_px']/w
-                    hand = self._hand(rgb,xy,ratio,wrists)
-                    more_pixels = not record.asset.source_dimensions_known or record.asset.width > w
-                    if more_pixels and (not hand or hand['palm_px'] < 24):
-                        if not high_attempted:
-                            high_attempted = True
-                            try:
-                                full = _source_rgb(record,rgb) if frame_lease is None else _source_rgb(record,rgb,frame_lease)
-                            except (OSError, ValueError, RuntimeError, MemoryError, ImportError):
-                                full = None
-                        if full is not None and full.shape[1] > w:
-                            hand = self._hand(full,xy,ratio,wrists)
-                    if hand and hand['palm_px'] >= 19:
-                        p['hands'][side] = hand
+                states = p["hand_state"] = {"left": "unknown", "right": "unknown"}
+                for side, xy in p["wrists"].items():
+                    ratio = p["shoulder_px"] / w
+                    radius = max(22, round(p["shoulder_px"] * .55))
+                    x, y = xy[0] * w, xy[1] * h
+                    # Only disregard a wrist if the entire expected crop is out of frame.
+                    if x + radius < 0 or x - radius >= w or y + radius < 0 or y - radius >= h:
+                        states[side] = "outside"
+                        continue
+                    hand = self._hand(rgb, xy, ratio, wrists)
+                    if hand and hand["palm_px"] >= 19:
+                        p["hands"][side] = hand
+                        states[side] = "measured"
+            # Overlapping crops must not award the same detection to two owners.
+            owners = [(p, side, hand["region"]) for p in people
+                      for side, hand in p["hands"].items() if "region" in hand]
+            for i, (p, side, box) in enumerate(owners):
+                for q, other, region in owners[:i]:
+                    x, y, bw, bh = box
+                    u, v, rw, rh = region
+                    overlap = max(0, min(x+bw, u+rw)-max(x, u)) * max(0, min(y+bh, v+rh)-max(y, v))
+                    if overlap > .5 * min(bw*bh, rw*rh):
+                        for owner, key in ((p, side), (q, other)):
+                            owner["hands"].pop(key, None)
+                            owner["hand_state"][key] = "ambiguous"
             return dict(version=1,status='UNKNOWN' if incomplete else 'MEASURED',people=people,
-                        frame=_summary(rgb),size=[w,h],high_resolution_attempted=high_attempted)
+                        frame=_summary(rgb),size=[w,h],high_resolution_attempted=False)
         except Exception as exc:
             return dict(version=1,status='UNKNOWN',people=[],diagnostic='VARIANT_EVIDENCE_FAILED:'+type(exc).__name__)
 

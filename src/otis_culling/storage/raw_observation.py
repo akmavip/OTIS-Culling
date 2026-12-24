@@ -29,7 +29,7 @@ _FACE_META = (
 )
 _POSE_FIELDS = (
     "center", "shoulder_px", "head", "region", "face_index", "orientation", "head_visible_indices",
-    "edge_landmarks", "back_view", "pose", "wrists", "hands",
+    "edge_landmarks", "back_view", "pose", "wrists", "hands", "hand_state",
 )
 _BLUR_FIELDS = (
     "laplacian_variance", "gray_std", "planar_residual_std", "local_structure_std", "algorithm_version",
