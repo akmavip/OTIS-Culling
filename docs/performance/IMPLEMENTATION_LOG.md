@@ -203,3 +203,15 @@ Status: DONE on VM branch (pending owner review).
   RAW-heavy JPG+RAW albums are the named watch items.
 - Rollback per PR: revert the single PR commit; PR-01 also has the
   `CONTINUOUS_POOL_ENABLED=False` runtime flag.
+
+## Real-photo benchmark (2026-12-24, VM)
+
+Owner-provided wedding data: 60 JPG originals (664 MB, face-stratified),
+24 ARW (911 MB, 19-47 MB each, 0-21 faces), and the same 24 as JPG+RAW
+pairs. Alternated old/new, 3 runs each, fresh checkpoint, selector 4.
+Medians: JPG60 80.5s -> 79.0s (-1.9%, noise), RAW24 RAW_ONLY
+48.5s -> 47.9s (-1.1%, noise), PAIR24 JPG+RAW 51.8s -> 42.5s (-18.0%,
+every new run faster than every old run). Decision parity 0 diffs in
+all scenarios. VM limits: 2 lanes (4 vCPU), degraded models (LFS
+absent), probe path not engaged (no measurement signature). Full
+report delivered to owner as OTIS-perf-BENCHMARK.md.
