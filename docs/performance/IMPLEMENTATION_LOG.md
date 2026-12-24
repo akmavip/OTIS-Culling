@@ -136,3 +136,27 @@ Status: DONE on VM branch (pending owner review).
 - Risk for owner QA: semaphore objects travel to spawned lanes inside
   the strategy dataclass; fake-lane tests cannot prove Windows spawn
   pickling — first real pool run on the owner PC is the witness.
+
+## PR-03 — Hash/read reduction (plan 8.1 only)
+
+Status: DONE on VM branch (pending owner review). Plan 8.2 conditional
+reuse deliberately NOT implemented: no data-binding proof exists yet
+that probe/prepared fingerprints can replace lane pre/post verification
+for a mutable source, and the plan forbids weakening that boundary.
+Final family verification and transfer hash untouched.
+
+- `AnalysisCheckpointStore.has_any_observation()`: read-only, same
+  eligibility filter as `has_observation`, raises on SQL error.
+- `CacheProbe`: provably-empty store ⇒ zero probe hashes, all misses,
+  `avoided_probe` counter; missing check or SQL error ⇒ old probing
+  path (unknown is never treated as empty). Hash executor created once
+  per run, closed on cancel/complete (`analyze_stream` finally).
+- Typed `ProbeResult` (asset_id, exact family, fingerprints, hit,
+  generation, error); `misses()` keeps its old contract on top.
+  Fingerprints are retained for a future 8.2 proof, not used as
+  authority.
+- Hash call-site inventory with purpose labels: see preflight table.
+- Tests (TDD, red first): `tests/test_perf_hash_logic.py` 7 passed
+  (empty-store zero hash calls, error keeps probing, typed results,
+  executor reuse/close, cancel releases threads, real store check);
+  with ordinary + continuous selectors 21 passed.
