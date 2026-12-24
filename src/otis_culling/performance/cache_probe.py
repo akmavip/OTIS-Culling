@@ -15,6 +15,7 @@ reuse needs a separate data-binding proof).
 import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
 from time import perf_counter
 
@@ -102,7 +103,7 @@ class CacheProbe:
                             None, False, generation)
                 for asset in assets)
         executor = self._ensure_executor()
-        futures = [executor.submit(self._hash, asset) for asset in assets]
+        futures = [executor.submit(copy_context().run, self._hash, asset) for asset in assets]
         results = []
         try:
             for asset, future in zip(assets, futures):

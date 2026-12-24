@@ -378,11 +378,14 @@ class OrderedAnalysisPool:
                 self.abandon(seq)
 
     def close(self):
+        if self._closed:
+            return
         self._closed=True
         self._dispatch_stop.set()
         dispatcher=self._dispatcher
         if dispatcher is not None and dispatcher is not current_thread():
             dispatcher.join(timeout=5)
+        lane_count = len(self.lanes)
         self._close_lanes()
         with self._cond:
             self._cond.notify_all()
@@ -390,7 +393,7 @@ class OrderedAnalysisPool:
         timing.mark("PERF_LANE_SUMMARY",submitted=self._seq,
                     completed=self._completed_total,stale=self._abandoned_total,
                     max_inflight=self._max_outstanding,workers_io=self.io_workers,
-                    lanes_target=len(self.lanes),
+                    lanes_target=lane_count,
                     fallback_reason=type(self._dispatch_error).__name__ if self._dispatch_error else None)
         self._write_profile()
 
@@ -448,7 +451,8 @@ class OrderedAnalysisPool:
             if self._dispatcher is not None and self._dispatcher.is_alive():
                 return
             self._dispatch_stop.clear()
-            self._dispatcher=Thread(target=self._dispatch_loop,name="OTIS analysis dispatcher",daemon=True)
+            from contextvars import copy_context
+            self._dispatcher=Thread(target=copy_context().run,args=(self._dispatch_loop,),name="OTIS analysis dispatcher",daemon=True)
             self._dispatcher.start()
 
     def _fail(self,exc):

@@ -222,7 +222,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         from ..culling.scenes import SceneStream
         scene_stream=SceneStream(settings,scene_service)
 
-    def score(asset, *, final=False, publish=True, prepared=None, scored=None, verified=None):
+    def score(asset, *, final=False, publish=True, prepared=None, scored=None):
         prior = records.get(asset.asset_id)
         if (not final and prior is not None and prior.asset.companions == asset.companions
                 and prior.asset.pair_conflict == asset.pair_conflict):
@@ -251,7 +251,6 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                                     raw_reused=raw_reused, publish_raw=final,
                                     on_sample=captured.append if on_sample is not None else None,
                                     active_time=progress_clock.now if progress_clock is not None else None,
-                                    verified_fingerprints=verified if final else None,
                                     **({"prepared":prepared,"strategy":strategy} if cold_prep and not final else {}))
             if should_cancel():
                 raise FingerprintCancelled()
@@ -327,16 +326,16 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         diagnostics = (*value.diagnostics, *value.pairing.conflicts)
         if on_manifest:
             on_manifest(manifest, diagnostics)
-        from ..performance.perf_planner import io_workers_for
-        workers = getattr(pool, "io_workers", None) or io_workers_for(None)
-        verified = _parallel_final_fingerprints(
-            manifest, workers=workers, should_cancel=should_cancel)
+        from ..diagnostics import timing
+        # Progress callbacks and other processes can modify later files.
+        # Verify at the point each family is consumed, never from a batch snapshot.
+        timing.mark("FINAL_VERIFY_START", photos=len(manifest))
         for i, asset in enumerate(manifest, 1):
-            score(asset, final=True, verified=verified.get(asset.asset_id))
+            score(asset, final=True)
             if on_progress:
                 on_progress(i, len(manifest))
+        timing.mark("FINAL_VERIFY_END", photos=len(manifest))
         ordered = [records[a.asset_id] for a in manifest]
-        from ..diagnostics import timing
         timing.mark("FINALIZE_START", photos=len(ordered))
         if on_phase is not None:
             on_phase(RunPhase.GROUPING)
@@ -369,7 +368,14 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         committed = 0
         max_inflight = 0
 
+        scene_dirty = False
+        active = set()
+
+        def identity(asset):
+            return asset.asset_id, asset.path, asset.pair_conflict
+
         def unit_done(unit):
+            nonlocal scene_dirty
             key, report = unit["key"], unit["report"]
             primary_ids = {a.asset_id for a in report.assets}
             for member in by_stem.get(key, ()):
@@ -385,11 +391,12 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 for asset in report.assets:
                     if asset.asset_id in records:
                         scene_stream.add(records[asset.asset_id])
-                scene_stream.finalize_ready(records)
+                scene_dirty = True
 
         def commit(entry, scored):
             nonlocal committed
             asset = entry["asset"]
+            active.discard(identity(asset))
             stable = asset.media_type != "RAW" or roots.mode == SourceMode.RAW_ONLY
             score(asset, publish=stable, scored=scored)
             committed += 1
@@ -399,12 +406,14 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
             if unit["remaining"] == 0:
                 unit_done(unit)
 
-        def admit(unit):
+        def admit(unit, misses):
             nonlocal inflight, submitted, max_inflight
             key, report, items = unit
             kinds = []
-            candidates = []
             for asset in items:
+                if identity(asset) in active:
+                    timing.perf_count("coalesced_primary")
+                    continue
                 prior = records.get(asset.asset_id)
                 if (prior is not None and prior.asset.path == asset.path
                         and prior.asset.pair_conflict == asset.pair_conflict):
@@ -414,10 +423,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                     deferred[key] = asset               # may still gain a JPG
                     kinds.append((asset, "deferred"))
                 else:
-                    candidates.append(asset)
                     kinds.append((asset, "candidate"))
-            misses = (probe.misses(pool_candidates(candidates, records, None))
-                      if probe is not None else None)
             unit_obj = {"key": key, "report": report, "remaining": 0}
             for asset, kind in kinds:
                 if kind != "candidate":
@@ -430,13 +436,14 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                     max_inflight = max(max_inflight, inflight)
                 else:
                     seq = None                          # hit/conflict/fallback: serial
+                active.add(identity(asset))
                 pending.append({"asset": asset, "seq": seq, "unit": unit_obj})
                 unit_obj["remaining"] += 1
             if unit_obj["remaining"] == 0:
                 unit_done(unit_obj)
 
         def commit_ready(wait=False):
-            nonlocal inflight
+            nonlocal inflight, scene_dirty
             progressed = False
             while pending:
                 entry = pending[0]
@@ -453,18 +460,33 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 commit(entry, scored)
                 progressed = True
                 wait = False
+            if scene_dirty:
+                scene_stream.finalize_ready(records)
+                scene_dirty = False
             return progressed
 
         complete = None
         while complete is None:
             if should_cancel():
                 raise FingerprintCancelled()
-            while inbox:
+            window = []
+            slots = cap - len(pending)
+            while inbox and slots > 0:
                 unit = inbox[0]
-                if inflight and inflight + len(unit[2]) > cap:
+                if len(unit[2]) > slots and (pending or window):
                     break
-                inbox.popleft()
-                admit(unit)
+                slots -= len(unit[2])
+                window.append(inbox.popleft())
+            misses = None
+            if probe is not None and window:
+                candidates = [a for _, _, items in window for a in items
+                              if identity(a) not in active
+                              and (a.media_type != "RAW" or roots.mode == SourceMode.RAW_ONLY)]
+                eligible = pool_candidates(candidates, records, None)
+                if eligible:
+                    misses = probe.misses(eligible)
+            for unit in window:
+                admit(unit, misses)
             if commit_ready():
                 continue
             if inbox:
@@ -498,8 +520,10 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         for start in range(0, len(held), cap):
             chunk = held[start:start + cap]
             seqs = []
+            misses = (probe.misses(pool_candidates(chunk, records, None))
+                      if probe is not None else None)
             for asset in chunk:
-                if pool.disabled:
+                if pool.disabled or not _to_pool(asset, records, misses):
                     seqs.append(None)
                 else:
                     seqs.append(pool.submit(asset))
