@@ -73,3 +73,37 @@ Status: DONE on VM branch (pending owner review).
 - Tests (TDD, red first): `tests/test_perf_guardrails_logic.py` 7 passed;
   with pool + ordinary selectors 21 passed. No benchmark, no Qt.
 - Rollback: revert this commit; counters are opt-in and additive.
+
+## PR-01 — Continuous scheduler across batches
+
+Status: DONE on VM branch (pending owner review).
+
+- `OrderedAnalysisPool.submit/poll/abandon`: sequence identity per asset,
+  non-blocking poll, stale abandonment; `score_batch()` is now a
+  compatibility wrapper over submit/poll with identical ordering and
+  serial-fallback semantics. Disabled/closed pool polls as `None`.
+- `scan_events(..., tick_seconds=)`: optional tick so the coordinator can
+  commit ready results while discovery is slow; default contract unchanged.
+- Continuous coordinator in `analyze_stream` (rollback flag
+  `CONTINUOUS_POOL_ENABLED=False` restores the per-batch drain): batches
+  admitted as discovered, bounded by `REORDER_CAP` (24)
+  submitted-not-committed; commits strictly in discovery order; cache
+  hits/conflicts commit serially while lanes score admitted misses;
+  lane failure falls back to serial per asset; cancel returns `[]` and
+  closes the pool; `PERF_QUEUE_SUMMARY` emitted at drain.
+- RAW-first primaries in JPG+RAW mode are deferred instead of measured
+  then discarded: a later JPG replaces them at zero inference cost, a
+  true RAW-only asset is submitted to the pool after manifest closure.
+  Companion-only touches of a scored primary defer family verification
+  to the final pass (which still hashes every family).
+- Tests (TDD, red first): `tests/test_perf_continuous_logic.py` 7 passed
+  (submit/poll out-of-order, fallback, dispatch of batch 3 before slow
+  batch-1 head completes at `analyze_stream` level, RAW-first never
+  submitted, RAW-only scored after manifest, admission ≤ 24, cancel).
+  Regression selectors: pool + ordinary + v3 stream + checkpoint writes
+  + raw pairing + scene streaming = 39 passed; 1 Qt selector NOT RUN
+  (no PySide6 on VM): `test_window_raw_only_switch_filters_preview_without_touching_sources`.
+- Known limit: admission bound is count-based (24); byte-based admission
+  is PR-02. Deferred RAW-only assets score after manifest, so an album
+  that is mostly RAW in JPG+RAW mode gets its lane work late (correct,
+  but watch on owner QA).

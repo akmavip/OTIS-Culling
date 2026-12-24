@@ -197,6 +197,9 @@ class OrderedAnalysisPool:
         self._shrink_streak=0
         self._last_target_eval=0
         self._in_backpressure=False
+        self._completed_total=0
+        self._max_outstanding=0
+        self._closed=False
 
     def _start(self):
         lane=_Lane(self.ctx,self.face,self.blink,self.settings,self.strategy)
@@ -266,12 +269,66 @@ class OrderedAnalysisPool:
                     limit=plan.limit,reason=plan.reason,**fields)
         return plan.workers,plan.reason
 
+    def submit(self,asset):
+        """PR-01: admit one asset; returns its sequence identity.
+
+        The caller owns admission bounds (count/bytes): submit never blocks
+        on lane capacity, so an unbounded caller can queue unbounded work.
+        A disabled/closed pool answers poll() with None (serial fallback).
+        """
+        seq=self._seq
+        self._seq+=1
+        from ..diagnostics import timing
+        timing.perf_count("submitted")
+        if self.disabled or self._closed:
+            with self._cond:
+                self._results[seq]=None
+                self._cond.notify_all()
+            return seq
+        self._ensure_dispatcher()
+        self._feed.put((seq,asset))
+        return seq
+
+    def poll(self,seq,timeout=0.0):
+        """(ready, result) for one seq; result None means score serially.
+
+        Never blocks past ``timeout``; a slow head does not stop the
+        coordinator polling later sequences or reading discovery events.
+        """
+        deadline=monotonic()+max(0.0,timeout)
+        with self._cond:
+            while seq not in self._results and self._dispatch_error is None and not self.disabled:
+                remaining=deadline-monotonic()
+                if remaining<=0:
+                    return False,None
+                self._cond.wait(timeout=min(remaining,0.05))
+            if seq in self._results:
+                result=self._results.pop(seq)
+            else:
+                result=None   # lane failure: serial reference path scores it
+            self._sent.pop(seq,None)
+            self._yielded_total+=1
+            return True,result
+
+    def abandon(self,seq):
+        """Drop a submitted seq the coordinator will never commit (stale)."""
+        with self._cond:
+            if seq in self._abandoned:
+                return
+            self._abandoned.add(seq)
+            self._abandoned_total+=1
+            self._results.pop(seq,None)
+            self._sent.pop(seq,None)
+            self._cond.notify_all()
+        from ..diagnostics import timing
+        timing.perf_count("stale")
+
     def score_batch(self,assets):
         """Yield (asset, result or None) in input order; lanes pull from a shared queue.
 
-        Async dispatch (v11.7 PD-01/PD-02): assets are fed to one dispatcher
-        thread that keeps lanes busy across batch boundaries. Results are
-        taken from the reorder buffer strictly in discovery order, so the
+        Compatibility wrapper over submit/poll (PR-01): assets are fed to
+        one dispatcher thread that keeps lanes busy across batch
+        boundaries. Results are taken strictly in discovery order, so the
         coordinator contract (ORDER_MISMATCH on any deviation) is unchanged.
         """
         gen=self._score_batch(list(assets))
@@ -283,45 +340,25 @@ class OrderedAnalysisPool:
             yield None
             for asset in assets:yield asset,None
             return
-        self._ensure_dispatcher()
-        base=self._seq
-        self._seq+=len(assets)
-        for offset,asset in enumerate(assets):
-            self._feed.put((base+offset,asset))
+        seqs=[self.submit(asset) for asset in assets]
         yielded=0
         try:
             yield None   # primed; closing here abandons every fed seq below
             while yielded<len(assets):
                 if self.cancel():raise FingerprintCancelled()
-                seq=base+yielded
-                with self._cond:
-                    while seq not in self._results and self._dispatch_error is None and not self.disabled:
-                        self._cond.wait(timeout=0.05)
-                    if self._dispatch_error is not None or self.disabled:
-                        break
-                    result=self._results.pop(seq)
-                self._sent.pop(seq,None)
-                self._yielded_total+=1
+                ready,result=self.poll(seqs[yielded],timeout=0.05)
+                if not ready:
+                    continue
                 yield assets[yielded],result
                 yielded+=1
         finally:
             # Abandon seqs this batch never yielded so the dispatcher drops
             # their late results instead of buffering them forever.
-            remaining=[base+i for i in range(yielded,len(assets))]
-            if remaining:
-                with self._cond:
-                    self._abandoned.update(remaining)
-                    self._abandoned_total+=len(remaining)
-                    for seq in remaining:
-                        self._results.pop(seq,None)
-                        self._sent.pop(seq,None)
-                    self._cond.notify_all()
-        # Lane failure: every asset not yielded comes back as None so the
-        # serial path scores it and no photo is lost.
-        for asset in assets[yielded:]:
-            yield asset,None
+            for seq in seqs[yielded:]:
+                self.abandon(seq)
 
     def close(self):
+        self._closed=True
         self._dispatch_stop.set()
         dispatcher=self._dispatcher
         if dispatcher is not None and dispatcher is not current_thread():
@@ -465,6 +502,7 @@ class OrderedAnalysisPool:
         lane.conn.send((seq,asset))
         self._sent[seq]=asset
         self._sent_total+=1
+        self._max_outstanding=max(self._max_outstanding,self._outstanding())
 
     def _send_one(self,pending):
         # Caller guarantees this is the calibration witness.
@@ -535,6 +573,7 @@ class OrderedAnalysisPool:
                     # Let the serial reference path handle source/native failures.
                     if row.status!="OK" or any(x.startswith(("FACE_MODEL_ERROR","VARIANT_EVIDENCE_FAILED","MODEL_WORKER_")) for x in row.diagnostics):
                         result=None
+                    self._completed_total+=1
                     with self._cond:
                         self._results[seq]=result
                         self._cond.notify_all()

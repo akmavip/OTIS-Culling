@@ -19,6 +19,8 @@ from .events import RunPhase
 
 # v11.10 PD-09: False restores the pre-v11.10 ordinary path (serial/prefetch/cache).
 ORDINARY_POOL_ENABLED = True
+# PR-01 rollback: False restores the per-batch drain coordinator.
+CONTINUOUS_POOL_ENABLED = True
 
 
 def pool_mode(cold_prep, force_cold, resume_cached, parallel, selector, analyzer_ok):
@@ -67,7 +69,7 @@ def source_roots(jpg_folder, raw_folder, mode):
     return SourceRoots(root(jpg_folder, "JPG"), root(raw_folder, "RAW"), SourceMode(mode))
 
 
-def scan_events(scanner, roots, options, should_cancel, progress_clock=None, *, on_discovery_complete=None):
+def scan_events(scanner, roots, options, should_cancel, progress_clock=None, *, on_discovery_complete=None, tick_seconds=None):
     """Scan once and deliver batches in order. Closing the consumer joins it."""
     # The scanner already retains the metadata for its final manifest. With live
     # progress, queue those same references so inference cannot stall discovery.
@@ -105,8 +107,12 @@ def scan_events(scanner, roots, options, should_cancel, progress_clock=None, *, 
     try:
         while not token.is_cancelled():
             try:
-                kind, value = queue.get(timeout=.05)
+                kind, value = queue.get(timeout=tick_seconds or .05)
             except Empty:
+                if tick_seconds:
+                    # PR-01: let the coordinator commit ready results while
+                    # discovery is slow, instead of blocking on the scanner.
+                    yield "tick", None
                 continue
             if kind == "error":
                 raise value
@@ -263,24 +269,234 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                 apply_duplicate_groups(snapshots, settings, provisional=True)
                 on_live_groups(snapshots)
 
+    def paired_batch(value):
+        nonlocal found
+        touched = set()
+        for member in value:
+            rel = Path(member.relative_path)
+            key = rel.parent.as_posix().casefold(), rel.stem.casefold()
+            touched.add(key)
+            by_stem[key].append(member)
+        paired = [(key, pair_physical(by_stem[key], roots.mode)) for key in sorted(touched)]
+        for key, report in paired:
+            count = len(report.assets)
+            found += count - family_counts.get(key, 0)
+            family_counts[key] = count
+        if on_found:
+            on_found(found)
+        return paired
+
+    def final_pass(value):
+        if pool is not None:
+            pool.close()
+        by_stem.clear()
+        manifest = to_legacy_assets(value, roots)
+        diagnostics = (*value.diagnostics, *value.pairing.conflicts)
+        if on_manifest:
+            on_manifest(manifest, diagnostics)
+        for i, asset in enumerate(manifest, 1):
+            score(asset, final=True)
+            if on_progress:
+                on_progress(i, len(manifest))
+        ordered = [records[a.asset_id] for a in manifest]
+        from ..diagnostics import timing
+        timing.mark("FINALIZE_START", photos=len(ordered))
+        if on_phase is not None:
+            on_phase(RunPhase.GROUPING)
+        finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
+                        force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}),
+                        streamed_scenes=(scene_stream.closed_snapshot() if scene_stream is not None else None))
+        timing.mark("FINALIZE_END")
+        return ordered
+
+    def pool_loop(events):
+        """PR-01 continuous coordinator.
+
+        Discovery batches are admitted to the pool as they arrive (bounded
+        by REORDER_CAP submitted-not-committed); commits stay in discovery
+        order. A slow head therefore never stops later batches being
+        dispatched, and cache hits/conflicts commit serially while lanes
+        keep scoring admitted misses. RAW-first primaries in JPG+RAW mode
+        are deferred, not measured: a later JPG replaces them for free,
+        and a true RAW-only asset is submitted once the manifest closes.
+        Companion-only touches of an already-scored primary are verified
+        by the final pass instead of re-scoring provisionally.
+        """
+        from ..diagnostics import timing
+        cap = max(1, int(getattr(pool, "REORDER_CAP", 24)))
+        inbox = deque()
+        pending = deque()
+        deferred = {}
+        inflight = 0
+        submitted = 0
+        committed = 0
+        max_inflight = 0
+
+        def unit_done(unit):
+            key, report = unit["key"], unit["report"]
+            primary_ids = {a.asset_id for a in report.assets}
+            for member in by_stem.get(key, ()):
+                if member.media_type == "RAW" and member.asset_id not in primary_ids:
+                    records.pop(member.asset_id, None)
+                    samples.pop(member.asset_id, None)
+                    if scene_stream is not None:
+                        scene_stream.discard(member.asset_id)
+                    held = deferred.get(key)
+                    if held is not None and held.asset_id == member.asset_id:
+                        deferred.pop(key, None)
+            if scene_stream is not None:
+                for asset in report.assets:
+                    if asset.asset_id in records:
+                        scene_stream.add(records[asset.asset_id])
+                scene_stream.finalize_ready(records)
+
+        def commit(entry, scored):
+            nonlocal committed
+            asset = entry["asset"]
+            stable = asset.media_type != "RAW" or roots.mode == SourceMode.RAW_ONLY
+            score(asset, publish=stable, scored=scored)
+            committed += 1
+            timing.perf_count("committed")
+            unit = entry["unit"]
+            unit["remaining"] -= 1
+            if unit["remaining"] == 0:
+                unit_done(unit)
+
+        def admit(unit):
+            nonlocal inflight, submitted, max_inflight
+            key, report, items = unit
+            kinds = []
+            candidates = []
+            for asset in items:
+                prior = records.get(asset.asset_id)
+                if (prior is not None and prior.asset.path == asset.path
+                        and prior.asset.pair_conflict == asset.pair_conflict):
+                    kinds.append((asset, "skip"))       # final pass verifies family
+                elif (asset.media_type == "RAW" and roots.mode != SourceMode.RAW_ONLY
+                        and prior is None):
+                    deferred[key] = asset               # may still gain a JPG
+                    kinds.append((asset, "deferred"))
+                else:
+                    candidates.append(asset)
+                    kinds.append((asset, "candidate"))
+            misses = (probe.misses(pool_candidates(candidates, records, None))
+                      if probe is not None else None)
+            unit_obj = {"key": key, "report": report, "remaining": 0}
+            for asset, kind in kinds:
+                if kind != "candidate":
+                    continue
+                if not pool.disabled and _to_pool(asset, records, misses):
+                    seq = pool.submit(asset)
+                    submitted += 1
+                    inflight += 1
+                    max_inflight = max(max_inflight, inflight)
+                else:
+                    seq = None                          # hit/conflict/fallback: serial
+                pending.append({"asset": asset, "seq": seq, "unit": unit_obj})
+                unit_obj["remaining"] += 1
+            if unit_obj["remaining"] == 0:
+                unit_done(unit_obj)
+
+        def commit_ready(wait=False):
+            nonlocal inflight
+            progressed = False
+            while pending:
+                entry = pending[0]
+                if entry["seq"] is None:
+                    pending.popleft()
+                    commit(entry, None)
+                    progressed = True
+                    continue
+                ready, scored = pool.poll(entry["seq"], timeout=0.02 if wait else 0)
+                if not ready:
+                    break
+                pending.popleft()
+                inflight -= 1
+                commit(entry, scored)
+                progressed = True
+                wait = False
+            return progressed
+
+        complete = None
+        while complete is None:
+            if should_cancel():
+                raise FingerprintCancelled()
+            while inbox:
+                unit = inbox[0]
+                if inflight and inflight + len(unit[2]) > cap:
+                    break
+                inbox.popleft()
+                admit(unit)
+            if commit_ready():
+                continue
+            if inbox:
+                # Admission full: wait on the head, do not pull discovery
+                # into an unbounded inbox. Scanner queue holds the rest.
+                commit_ready(wait=True)
+                continue
+            kind, value = next(events)
+            if kind == "tick":
+                continue
+            if kind == "batch":
+                paired = paired_batch(value)
+                inbox.extend((key, report, list(to_legacy_assets(report, roots)))
+                             for key, report in paired)
+                continue
+            complete = value
+
+        while pending:
+            if should_cancel():
+                raise FingerprintCancelled()
+            commit_ready(wait=True)
+
+        # Reconcile deferred RAW primaries against the canonical manifest:
+        # replaced by a JPG -> never measured; still primary -> score now.
+        manifest_assets = {a.asset_id: a for a in to_legacy_assets(complete, roots)}
+        order = {a.asset_id: i for i, a in enumerate(complete.assets)}
+        held = [manifest_assets[asset.asset_id] for asset in deferred.values()
+                if asset.asset_id in manifest_assets and asset.asset_id not in records]
+        held.sort(key=lambda a: order[a.asset_id])
+        deferred.clear()
+        for start in range(0, len(held), cap):
+            chunk = held[start:start + cap]
+            seqs = []
+            for asset in chunk:
+                if pool.disabled:
+                    seqs.append(None)
+                else:
+                    seqs.append(pool.submit(asset))
+                    submitted += 1
+                    max_inflight = max(max_inflight, len(chunk))
+            for asset, seq in zip(chunk, seqs):
+                scored = None
+                while seq is not None:
+                    if should_cancel():
+                        raise FingerprintCancelled()
+                    ready, scored = pool.poll(seq, timeout=0.02)
+                    if ready:
+                        break
+                score(asset, publish=True, scored=scored)
+                committed += 1
+                timing.perf_count("committed")
+                if scene_stream is not None and asset.asset_id in records:
+                    scene_stream.add(records[asset.asset_id])
+            if scene_stream is not None:
+                scene_stream.finalize_ready(records)
+        timing.mark("PERF_QUEUE_SUMMARY", submitted=submitted, committed=committed,
+                    max_inflight=max_inflight, max_reorder=cap,
+                    cancelled=bool(should_cancel()))
+        return final_pass(complete)
+
+    continuous = pool is not None and CONTINUOUS_POOL_ENABLED and not warm_manifest
     events = scan_events(scanner or SourceScanner(), roots, options, should_cancel, progress_clock,
-                         on_discovery_complete=on_discovery_complete)
+                         on_discovery_complete=on_discovery_complete,
+                         tick_seconds=0.02 if continuous else None)
     try:
+        if continuous:
+            return pool_loop(events)
         for kind, value in events:
             if kind == "batch":
-                touched = set()
-                for member in value:
-                    rel = Path(member.relative_path)
-                    key = rel.parent.as_posix().casefold(), rel.stem.casefold()
-                    touched.add(key)
-                    by_stem[key].append(member)
-                paired = [(key, pair_physical(by_stem[key], roots.mode)) for key in sorted(touched)]
-                for key, report in paired:
-                    count = len(report.assets)
-                    found += count - family_counts.get(key, 0)
-                    family_counts[key] = count
-                if on_found:
-                    on_found(found)
+                paired = paired_batch(value)
                 if warm_manifest:
                     continue
                 if pool is not None and not pool.disabled:
@@ -347,30 +563,12 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
                                 records.pop(member.asset_id, None)
                                 samples.pop(member.asset_id, None)
             else:
-                if pool is not None:
-                    pool.close()
-                by_stem.clear()
-                manifest = to_legacy_assets(value, roots)
-                diagnostics = (*value.diagnostics, *value.pairing.conflicts)
-                if on_manifest:
-                    on_manifest(manifest, diagnostics)
-                for i, asset in enumerate(manifest, 1):
-                    score(asset, final=True)
-                    if on_progress:
-                        on_progress(i, len(manifest))
-                ordered = [records[a.asset_id] for a in manifest]
-                from ..diagnostics import timing
-                timing.mark("FINALIZE_START", photos=len(ordered))
-                if on_phase is not None:
-                    on_phase(RunPhase.GROUPING)
-                finalize_groups(ordered, settings, checkpoint_store, should_cancel, on_group_progress,
-                                force_cold=force_cold, **({"strategy":strategy} if cold_prep else {}),
-                                streamed_scenes=(scene_stream.closed_snapshot() if scene_stream is not None else None))
-                timing.mark("FINALIZE_END")
-                return ordered
+                return final_pass(value)
     except FingerprintCancelled:
         return []
     finally:
+        if probe is not None and hasattr(probe, "close"):
+            probe.close()
         if pool is not None:
             # v11.18 PD-11: stop latency witness (lane count and close time only).
             from time import perf_counter
