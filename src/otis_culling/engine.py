@@ -48,8 +48,8 @@ def _make_thumbnail(rgb: np.ndarray, max_side: int = 450) -> bytes:
         image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     stream = BytesIO()
     # Fast compression: decoded pixels are identical to optimize=True;
-    # only the byte stream grows (~14% on real thumbnails).
-    image.save(stream, format="PNG", compress_level=1)
+    # Level 2 stays within the Windows size bound on textured inputs.
+    image.save(stream, format="PNG", compress_level=2)
     return stream.getvalue()
 
 
@@ -353,7 +353,8 @@ def analyze_asset(asset, opts, *, face_analyzer=None, should_cancel=None, checkp
                     frame_lease = FrameLease((asset.path, fingerprints[str(asset.path)]),rgb,
                                              load_raw_sensor_rgb if raw_lease else load_rgb,
                                              should_cancel=should_cancel,compatible=selector_version==4 and strategy.compatible_media,
-                                             raw=raw_lease,gate=getattr(strategy,"full_res_gate",None))
+                                             raw=raw_lease,gate=getattr(strategy,"full_res_gate",None),
+                                             budget=getattr(strategy,"frame_budget",None))
             record.asset = _refresh_source_metadata(asset, fingerprints, (rgb.shape[1], rgb.shape[0]),
                                                     opts.workflow_version,selector_version=selector_version)
             gray900 = grayscale_900(rgb)   # PR-04: one shared derived view

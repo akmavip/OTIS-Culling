@@ -212,6 +212,10 @@ class OrderedAnalysisPool:
         except Exception:
             cores=None
         self.io_workers=io_workers_for(cores)
+        from ..media.analysis_frame_v3 import FrameBudget
+        # Retained RGB is a subset of the planner's RSS envelope.
+        available = psutil.virtual_memory().available if cores else 0
+        self._frame_budget = FrameBudget(self.ctx, max(1, available // 10))
         self._full_res_gate=self.ctx.Semaphore(self.SPIKES_CONCURRENT)
         self._io_gate=self.ctx.Semaphore(self.io_workers)
 
@@ -219,7 +223,8 @@ class OrderedAnalysisPool:
         strategy=self.strategy
         try:
             from dataclasses import replace as _replace
-            strategy=_replace(strategy,full_res_gate=self._full_res_gate,io_gate=self._io_gate)
+            strategy=_replace(strategy,full_res_gate=self._full_res_gate,io_gate=self._io_gate,
+                              frame_budget=self._frame_budget)
         except Exception:
             pass   # strategy without gate fields: lanes run ungated as before
         lane=_Lane(self.ctx,self.face,self.blink,self.settings,strategy)

@@ -25,8 +25,34 @@ def raster_dimensions(path):
         return None
 
 
+class FrameBudget:
+    """Shared RGB bytes held by pool workers, independent of decoder slots.
+
+    A single larger frame may proceed alone under the existing dimension
+    checks. No worker holds a decoder token while waiting for capacity.
+    """
+    def __init__(self, ctx, limit):
+        self.limit = limit
+        self.used = ctx.Value("q", 0)
+        self.changed = ctx.Condition()
+
+    def reserve(self, size, cancel):
+        with self.changed:
+            while self.used.value and self.used.value + size > self.limit:
+                if cancel and cancel():
+                    raise FingerprintCancelled()
+                self.changed.wait(.05)
+            self.used.value += size
+            timing.mark("FRAME_RESERVED", bytes=size, live_bytes=self.used.value)
+
+    def release(self, size):
+        with self.changed:
+            self.used.value -= size
+            self.changed.notify_all()
+
+
 class FrameLease:
-    def __init__(self,source_key,preview,full_loader,*,should_cancel=None,compatible=False,raw=False,gate=None):
+    def __init__(self,source_key,preview,full_loader,*,should_cancel=None,compatible=False,raw=False,gate=None,budget=None):
         self.path,self.fingerprint=source_key
         self.preview=preview
         self.loader=full_loader
@@ -37,6 +63,8 @@ class FrameLease:
         self.attempted=False
         self.closed=False
         self.reused=0
+        self.budget = budget
+        self.reserved = 0
         self.gate=gate  # PR-02 full-res decode token (spike bound)
 
     def get(self,path):
@@ -52,17 +80,24 @@ class FrameLease:
         try:
             if self.raw:
                 from ..sources.raw_header import raw_dimensions
-                if raw_dimensions(path) is None:
+                size = raw_dimensions(path)
+                if size is None:
                     return None
             elif self.compatible:
-                if raster_dimensions(path) is None:return None
+                size = raster_dimensions(path)
+                if size is None:return None
             else:
                 with Image.open(path) as im:
+                    size = im.size
                     if im.format!="JPEG" or im.width*im.height>80_000_000:
                         return None
             before=capture_source_fingerprints((path,),self.cancel,purpose="full_lease_before").get(str(path))
             if before!=self.fingerprint:
                 return None
+            if self.budget is not None:
+                amount = size[0] * size[1] * 3
+                self.budget.reserve(amount, self.cancel)
+                self.reserved = amount
             if self.gate is not None:
                 while not self.gate.acquire(timeout=0.05):
                     if self.cancel and self.cancel():
@@ -85,6 +120,14 @@ class FrameLease:
             return self.full
         except (OSError,ValueError,RuntimeError,MemoryError,ImportError,Image.DecompressionBombError):
             return None
+        finally:
+            if self.full is None:
+                self._release()
+
+    def _release(self):
+        if self.reserved:
+            self.budget.release(self.reserved)
+            self.reserved = 0
 
     def face_source(self,path,preview):
         try:
@@ -117,5 +160,6 @@ class FrameLease:
                 timing.mark("V11_RAW_FRAME_LEASE",attempted=self.attempted,reuse=self.reused,
                             decoded=self.full is not None,bytes=self.full.nbytes if self.full is not None else 0)
             self.full=None
+            self._release()
             self.preview=None
             self.closed=True
