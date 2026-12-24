@@ -123,6 +123,9 @@ def _compare_people(a, b, people_a, people_b):
         # All coordinates use shoulder width and the shoulder midpoint as origin.
         joints = set(p.get('pose', ())) | set(q.get('pose', ()))
         required = {'11','12','13','14','15','16'}
+        for side, joint in (("left", "15"), ("right", "16")):
+            if all(person.get("hand_state", {}).get(side) == "outside" for person in (p, q)):
+                required.discard(joint)
         if not required.issubset(joints):
             uncertain = PairFinding('REVIEW', label('chưa thấy đủ vai, khuỷu và cổ tay.'), 'body', idx)
         for j in sorted(joints):

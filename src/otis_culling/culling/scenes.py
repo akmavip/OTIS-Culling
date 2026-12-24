@@ -806,7 +806,7 @@ class SceneStream:
         """Finalize newly closed scenes; returns [(scene_id, member_ids)]."""
         if self.watermark is None:
             return []
-        labels = _labels(list(all_records.values()))
+        labels = None
         closed_now = []
         for root in list(self.members):
             if root in self.dirty_roots or root in self._finalized:
@@ -820,6 +820,8 @@ class SceneStream:
                 continue
             if self._blocked_by_undated(ids):
                 continue
+            if labels is None:
+                labels = _labels(list(all_records.values()))
             members = [self.by_id[aid] for aid in sorted(ids)]
             for record in members:
                 _restore(record)

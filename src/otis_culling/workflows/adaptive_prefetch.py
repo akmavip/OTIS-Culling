@@ -52,8 +52,8 @@ class RunStrategy:
     # around full-resolution decode; io_gate bounds concurrent full-file
     # hash reads. None on serial/prefetch paths (already bounded there).
     full_res_gate: object = None
-    frame_budget: object = None
     io_gate: object = None
+    frame_budget: object = None
 
 
 def hardware_budget():

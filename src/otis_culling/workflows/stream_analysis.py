@@ -296,7 +296,7 @@ def _analyze_stream(roots, settings, *, face_analyzer=None, checkpoint_store=Non
         if first:
             recent.append(asset.asset_id)
             n = len(published)
-            if on_live_groups and n >= 2 and (n <= 16 or n % 16 == 0):
+            if on_live_groups and n >= 2 and (n <= 16 or n % (64 if pool else 16) == 0):
                 snapshots = deepcopy([records[key] for key in recent])
                 apply_duplicate_groups(snapshots, settings, provisional=True)
                 on_live_groups(snapshots)

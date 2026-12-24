@@ -198,13 +198,20 @@ class VariantAnalyzer:
             wrists = [xy for p in people for xy in p['wrists'].values()]
             for p in people:
                 states = p["hand_state"] = {"left": "unknown", "right": "unknown"}
-                for side, xy in p["wrists"].items():
+                # _person records confident off-frame joints separately.
+                positions = dict(p["wrists"])
+                for edge in p.get("edge_landmarks", ()):
+                    if edge["index"] in (15, 16):
+                        positions["left" if edge["index"] == 15 else "right"] = edge["point"]
+                for side, xy in positions.items():
                     ratio = p["shoulder_px"] / w
                     radius = max(22, round(p["shoulder_px"] * .55))
                     x, y = xy[0] * w, xy[1] * h
                     # Only disregard a wrist if the entire expected crop is out of frame.
                     if x + radius < 0 or x - radius >= w or y + radius < 0 or y - radius >= h:
                         states[side] = "outside"
+                        continue
+                    if side not in p["wrists"]:
                         continue
                     hand = self._hand(rgb, xy, ratio, wrists)
                     if hand and hand["palm_px"] >= 19:

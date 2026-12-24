@@ -75,3 +75,23 @@ def test_ambiguous_ownership_not_reused(monkeypatch):
     obs = analyzer.measure(frame("a", "a.jpg", "a", 80), np.zeros((120, 160, 3), np.uint8))
     assert len(obs["people"]) == 2
     assert all(not p["hands"] and p["hand_state"]["left"] == "ambiguous" for p in obs["people"])
+
+
+def test_real_pose_projection_keeps_outside_wrist_evidence():
+    analyzer = object.__new__(vl.VariantAnalyzer)
+    analyzer.problem = None
+    analyzer.image = lambda rgb: rgb
+    points = [SimpleNamespace(x=.5, y=.5, visibility=1., presence=1.) for _ in range(33)]
+    points[11].x, points[12].x = .4, .6
+    points[15].x = -.5
+    analyzer.pose = SimpleNamespace(detect=lambda img: SimpleNamespace(pose_landmarks=[points]))
+    analyzer._hand = lambda *args: dict(palm_px=21)
+    r = frame("a", "a.jpg", "a", 80)
+    obs = analyzer.measure(r, np.zeros((120, 160, 3), np.uint8))
+    person = obs["people"][0]
+    assert "left" not in person["wrists"]
+    assert person["hand_state"]["left"] == "outside"
+    rows = pair()
+    for row in rows:
+        del row.quality_evidence["variant_observation"]["people"][0]["pose"]["15"]
+    assert compare_variants(*rows).state == "CONFIRMED"

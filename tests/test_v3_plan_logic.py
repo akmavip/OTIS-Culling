@@ -96,3 +96,18 @@ def test_batched_probe(tmp_path, monkeypatch):
                           strategy=RunStrategy(auto=True, parallel_analysis=True))
     assert len(rows) == 9
     assert sizes == [1, 8]
+
+
+def test_real_dispatcher_summary_before_shutdown(monkeypatch):
+    from test_perf_continuous_logic import _make_pool, _assets
+    pool, _ = _make_pool(monkeypatch, {})
+    summaries = []
+    monkeypatch.setattr(timing, "mark", lambda event, **kw: summaries.append(kw)
+                        if event == "PERF_LANE_SUMMARY" else None)
+    try:
+        list(pool.score_batch(_assets("a0")))
+    finally:
+        pool.close()
+        pool.close()
+    assert len(summaries) == 1
+    assert summaries[0]["lanes_target"] >= 1

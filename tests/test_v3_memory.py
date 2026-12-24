@@ -31,3 +31,19 @@ def test_budget_lives_until_lease_close(tmp_path):
     assert budget.used.value == 0
     assert lease(lambda *a, **kw: None).get(path) is None
     assert budget.used.value == 0
+
+
+def _hold_frame(budget):
+    budget.reserve(128, None)
+
+
+def test_spawned_worker_budget_is_shared():
+    ctx = mp.get_context("spawn")
+    budget = FrameBudget(ctx, 512)
+    worker = ctx.Process(target=_hold_frame, args=(budget,))
+    worker.start()
+    worker.join(15)
+    assert worker.exitcode == 0
+    worker.close()
+    assert budget.used.value == 128
+    budget.release(128)

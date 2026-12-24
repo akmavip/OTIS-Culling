@@ -274,7 +274,7 @@ def test_factory_delivery_only_allows_keep_budget_v2():
     from otis_culling.otis_profiles import FACTORY, factory_delivery_only
     _, store = _store()
     snap = store.snapshot(FACTORY, "less_review")
-    draft = dict(snap, keep_budget=dict(snap["keep_budget"], target_max_percent=40))
+    draft = dict(snap, keep_budget=dict(snap["keep_budget"], fit_mode="content", target_max_percent=40))
     assert factory_delivery_only(snap, draft)
     store.save_factory_delivery(draft, expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["target_max_percent"] == 40

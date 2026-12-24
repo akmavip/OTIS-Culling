@@ -335,9 +335,9 @@ def test_factory_v4_seeds_from_v2_then_v1():   # v11.12 test; factory is v4 sinc
         "version": 8, "enabled": True, "target_max_percent": 35, "target_min_percent": 20, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True, "fit_mode": "content", "fit_percent": 25, "fit_count": 300, "fit_absolute": False}
     _, store = _store()
     snap = store.snapshot(FACTORY, "less_review")
-    assert snap["keep_budget"] == {"version": 8, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
-                                   "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True, "fit_mode": "content", "fit_percent": 25, "fit_count": 300, "fit_absolute": False}
-    draft = dict(snap, keep_budget=dict(snap["keep_budget"], target_max_percent=40))
+    assert snap["keep_budget"] == {"version": 9, "enabled": True, "target_max_percent": 30, "target_min_percent": 25,
+                                   "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True, "fit_mode": "range", "fit_percent": 25, "fit_count": 300, "fit_absolute": False}
+    draft = dict(snap, keep_budget=dict(snap["keep_budget"], fit_mode="content", target_max_percent=40))
     store.save_factory_delivery(draft, expected=snap)
     assert store.snapshot(FACTORY, "less_review")["keep_budget"]["target_max_percent"] == 40
     snap = store.snapshot(FACTORY, "less_review")
@@ -454,7 +454,7 @@ def test_factory_v4_seeds_from_v3_once():   # v11.14 test; the factory is v5 sin
         store.save_factory_delivery(dict(snap, keep_budget=dict(v3, version=3)), expected=snap)
     _, store = _store()
     assert store.snapshot(FACTORY, "less_review")["keep_budget"] == {
-        "version": 8, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True, "fit_mode": "content", "fit_percent": 25, "fit_count": 300, "fit_absolute": False}
+        "version": 9, "enabled": True, "target_max_percent": 30, "target_min_percent": 25, "pose_cap": 1, "moment_scope": "series", "keep_orientations": True, "decor_layout": True, "fit_mode": "range", "fit_percent": 25, "fit_count": 300, "fit_absolute": False}
 
 
 def test_editor_text_matches_budget():

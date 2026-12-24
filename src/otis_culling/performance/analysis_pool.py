@@ -200,6 +200,7 @@ class OrderedAnalysisPool:
         self._last_target_eval=0
         self._in_backpressure=False
         self._completed_total=0
+        self._serial_retries=0
         self._max_outstanding=0
         self._closed=False
         # PR-02: enforce the planner's k concurrent spikes with a real
@@ -387,17 +388,18 @@ class OrderedAnalysisPool:
         if self._closed:
             return
         self._closed=True
+        with self._lanes_lock:
+            lane_count = len(self.lanes)
         self._dispatch_stop.set()
         dispatcher=self._dispatcher
         if dispatcher is not None and dispatcher is not current_thread():
             dispatcher.join(timeout=5)
-        lane_count = len(self.lanes)
         self._close_lanes()
         with self._cond:
             self._cond.notify_all()
         from ..diagnostics import timing
         timing.mark("PERF_LANE_SUMMARY",submitted=self._seq,
-                    completed=self._completed_total,stale=self._abandoned_total,
+                    completed=self._completed_total,serial_retries=self._serial_retries,stale=self._abandoned_total,
                     max_inflight=self._max_outstanding,workers_io=self.io_workers,
                     lanes_target=lane_count,
                     fallback_reason=type(self._dispatch_error).__name__ if self._dispatch_error else None)
@@ -610,6 +612,7 @@ class OrderedAnalysisPool:
                     result=Result(row,events,elapsed,lane.process.pid)
                     # Let the serial reference path handle source/native failures.
                     if row.status!="OK" or any(x.startswith(("FACE_MODEL_ERROR","VARIANT_EVIDENCE_FAILED","MODEL_WORKER_")) for x in row.diagnostics):
+                        self._serial_retries += 1
                         result=None
                     self._completed_total+=1
                     with self._cond:
